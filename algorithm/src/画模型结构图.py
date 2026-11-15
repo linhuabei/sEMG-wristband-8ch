@@ -1,14 +1,5 @@
 # -*- coding: utf-8 -*-
-r"""画 CNN-Transformer 预测模型的结构图 + 导出逐层表（论文用）。
-
-输出（默认写到 算法/outputs/）：
-    模型结构图.png / .pdf / .svg      竖向结构图（含每层张量形状与参数量）
-    模型逐层表.csv                    逐层：层名 / 操作 / 输出形状 / 参数量
-
-用法：
-    python 画模型结构图.py                     # 默认画 7 类手势模型（上位机用）
-    python 画模型结构图.py --classes 18 --multi-task   # 多任务（18 类 + 21 路角度）
-"""
+"""画 CNN-Transformer 的结构图，同时导出逐层表，png/pdf/svg + csv 一起出。"""
 import argparse
 import csv
 from pathlib import Path

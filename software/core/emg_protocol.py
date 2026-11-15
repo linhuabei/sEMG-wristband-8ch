@@ -1,26 +1,4 @@
-"""
-Node 御识 · 固件 <-> 上位机 EMG 二进制流协议
-
-与 ESP32 固件 (硬件固件/Node_8CH_ADS1298/Node_8CH_ADS1298.ino) 保持一致。
-
-帧格式（每采样点一帧）:
-    [0xAA][0x55][seq][CH1..CH8 数据][xor]
-    - seq     : 1 字节，0..255 循环
-    - CHn 数据: 24bit 模式每通道 3 字节大端有符号; 16bit 模式 2 字节大端有符号
-    - xor     : 除最后一字节外所有字节的异或校验
-
-帧长度:  24bit 模式 = 2 + 1 + 8*3 + 1 = 28 字节
-         16bit 模式 = 2 + 1 + 8*2 + 1 = 20 字节
-
-传输层:
-    - 固件把多帧拼接成一条 BLE notify，不跨 notify 拆帧。
-    - 上位机按字节流解析，校验失败时逐字节滑动重同步，
-      因此偶尔丢包/截断不会导致整条流瘫痪。
-    - 采样配置由固件在开启前以文本形式上报:
-      EMG_CFG:<采样率Hz>,<bit数>,<通道数>
-
-本模块只依赖 numpy，可在无 GUI / 无 BLE 环境下自测。
-"""
+"""固件发上来的 EMG 帧：AA 55 + seq + 8 通道数据 + xor，24bit 时一帧 28 字节。"""
 import re
 
 import numpy as np
@@ -31,11 +9,10 @@ EMG_CFG_RE = re.compile(r"^EMG_CFG:\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)")
 CHANNELS = 8
 BITS_24 = 24
 BITS_16 = 16
-RAW_FULL_SCALE = 1 << 23  # 归一化显示时使用的满量程
+RAW_FULL_SCALE = 1 << 23  # 归一化用的满量程
 
 
-def frame_length(bits: int) -> int:
-    """返回指定 bit 模式下一帧的字节数"""
+def frame_length(bits):
     if bits == BITS_24:
         return 2 + 1 + CHANNELS * 3 + 1
     if bits == BITS_16:
@@ -43,18 +20,14 @@ def frame_length(bits: int) -> int:
     raise ValueError(f"不支持的位深: {bits}")
 
 
-def _xor_checksum(payload: bytes) -> int:
+def _xor_checksum(payload):
     x = 0
     for b in payload:
         x ^= b
     return x
 
 
-def build_frame(samples, seq: int, bits: int = BITS_24) -> bytes:
-    """
-    把 8 通道采样点编码成一帧。
-    samples: 长度为 8 的可迭代对象，值为 int（24bit 原始码值）。
-    """
+def build_frame(samples, seq, bits=BITS_24):
     if bits == BITS_24:
         raw = [int(v) & 0xFFFFFF for v in samples]
         data = b"".join(v.to_bytes(3, "big", signed=False) for v in raw)
@@ -64,16 +37,11 @@ def build_frame(samples, seq: int, bits: int = BITS_24) -> bytes:
     else:
         raise ValueError(f"不支持的位深: {bits}")
 
-    head = bytes([0xAA, 0x55, seq & 0xFF])
-    body = head + data
+    body = bytes([0xAA, 0x55, seq & 0xFF]) + data
     return body + bytes([_xor_checksum(body)])
 
 
-def decode_frame(frame: bytes, bits: int = BITS_24):
-    """
-    解码单帧。返回 int32 (8,) 原始码值数组（16bit 模式会左移 8 位对齐到 24bit 码值域），
-    校验失败或长度不对返回 None。
-    """
+def decode_frame(frame, bits=BITS_24):
     need = frame_length(bits)
     if len(frame) != need or frame[:2] != EMG_MAGIC:
         return None
@@ -87,21 +55,18 @@ def decode_frame(frame: bytes, bits: int = BITS_24):
                                        "big", signed=True)
     elif bits == BITS_16:
         for i in range(CHANNELS):
-            v = int.from_bytes(frame[3 + i * 2: 3 + (i + 1) * 2],
-                               "big", signed=True)
-            values[i] = v << 8  # 低 8 位是降采样时丢弃的，不参与码值对齐
+            v = int.from_bytes(frame[3 + i * 2: 3 + (i + 1) * 2], "big", signed=True)
+            values[i] = v << 8  # 低 8 位是降采样扔掉的，左移对齐到 24bit 码值
     else:
         raise ValueError(f"不支持的位深: {bits}")
     return values
 
 
-def normalize_raw(raw) -> np.ndarray:
-    """24bit 码值 -> float32，范围约 ±1.0（满量程 = ±1）"""
+def normalize_raw(raw):
     return np.asarray(raw, dtype=np.float32) / float(RAW_FULL_SCALE)
 
 
-def parse_cfg_line(text: str):
-    """解析固件上报的 EMG_CFG:1000,24,8，返回 (sps, bits, channels) 或 None"""
+def parse_cfg_line(text):
     m = EMG_CFG_RE.match(text.strip())
     if not m:
         return None
@@ -109,30 +74,27 @@ def parse_cfg_line(text: str):
 
 
 class EmgStreamParser:
-    """字节流 -> 采样帧。支持丢包/截断后的逐字节滑动重同步。"""
+    """按字节流拆帧，帧头或校验对不上就丢一个字节重新找。"""
 
-    def __init__(self, bits: int = BITS_24):
+    def __init__(self, bits=BITS_24):
         self.bits = bits
         self.buffer = bytearray()
 
     @property
-    def flen(self) -> int:
+    def flen(self):
         return frame_length(self.bits)
 
-    def reset(self, bits: int = None):
+    def reset(self, bits=None):
         if bits is not None:
             self.bits = bits
         self.buffer.clear()
 
-    def feed(self, data: bytes):
-        """喂入一段 notify 数据，返回解码出的 (N,8) 帧列表"""
+    def feed(self, data):
         self.buffer.extend(data)
         out = []
         while len(self.buffer) >= self.flen:
-            candidate = bytes(self.buffer[:self.flen])
-            decoded = decode_frame(candidate, self.bits)
+            decoded = decode_frame(bytes(self.buffer[:self.flen]), self.bits)
             if decoded is None:
-                # 帧头或校验不符：丢弃 1 字节继续找同步
                 del self.buffer[0]
                 continue
             del self.buffer[:self.flen]
@@ -140,8 +102,8 @@ class EmgStreamParser:
         return out
 
 
-def self_test() -> bool:
-    """编码<->解析往返 + 损坏重同步自测，check.py 调用"""
+def self_test():
+    """编码再解回来，顺便试试丢包和尾部截断能不能自己重新对齐。"""
     rng = np.random.default_rng(20260906)
     seq = 0
     ok = True
@@ -173,7 +135,7 @@ def self_test() -> bool:
                 print(f"  [错误] {bits}bit 正常流首尾帧内容不符")
                 ok = False
 
-        # 对齐地丢掉一整帧，模拟 BLE 丢包（后续帧仍对齐）
+        # 对齐地丢掉一整帧，模拟 BLE 丢包（后面的帧还是对齐的）
         cut_at = 3 * flen
         dropped = bytes(payload[:cut_at]) + bytes(payload[cut_at + flen:])
         decoded2 = parser.feed(dropped)
@@ -187,7 +149,7 @@ def self_test() -> bool:
                 print(f"  [错误] {bits}bit 丢包后尾帧内容不符")
                 ok = False
 
-        # 通知尾部截断（半个帧），下一段从完整帧边界开始，应能恢复
+        # notify 尾巴上截断半帧，下一段从整帧开头来，应该能接上
         parser.reset(bits)
         torn = bytes(payload[:flen + 7])
         decoded3 = parser.feed(torn)
@@ -196,7 +158,6 @@ def self_test() -> bool:
             print(f"  [错误] {bits}bit 尾部截断后帧数异常: {len(decoded3)}")
             ok = False
 
-    # 配置行解析
     cfg = parse_cfg_line("EMG_CFG:1000,24,8")
     if cfg != (1000, 24, 8):
         print(f"  [错误] EMG_CFG 解析失败: {cfg}")

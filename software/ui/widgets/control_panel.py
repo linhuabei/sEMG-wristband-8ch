@@ -1,21 +1,4 @@
-"""
-右侧常驻控制栏（控制 + 调试两个标签页）
-
-「控制」页：把所有页面的操作类控件集中在一处，切页面时它一直在
-    设备状态   —— 连接状态 / 采样率 / 接收帧率
-    采集(硬件) —— 开始采集 / 停止采集 / 1000-2000Hz
-    滤波       —— 带通 20–450 Hz、带阻 50 Hz 两个开关
-    录制波形   —— 开始录制 / 停止录制 + 打开目录
-    自采数据集 —— 开始采集 / 停止并保存 + 保存路径 + 打开目录
-    标定采集   —— 开始训练 / 停止
-
-「调试」页：整个设备调试功能（命令控制台 + 引脚 + 传感器调试）常驻在这里，
-不再单独占一个导航页面。
-
-实现方式：主窗口把各页面里**已经存在**的按钮/标签搬到这里（Qt 里换父窗口是
-允许的），控件仍然由原来的页面对象维护状态，所以这里只负责摆位置 +
-统一在未连接时禁用采集类操作，不重复实现业务逻辑。
-"""
+"""右侧控制栏。控制页摆常用操作，调试页放设备命令台。"""
 import os
 import subprocess
 
@@ -30,7 +13,7 @@ from ui.widgets.imu_view import IMU面板
 
 
 class 右侧控制栏(QFrame):
-    """常驻右侧的控制栏：控制页 + 调试页。"""
+    """常驻右侧的控制栏。"""
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -57,13 +40,12 @@ class 右侧控制栏(QFrame):
         self.tabs.setDocumentMode(True)
         outer.addWidget(self.tabs)
 
-        # ---------------- 控制页 ----------------
         self.tab_control = QWidget()
         ctrl_outer = QVBoxLayout(self.tab_control)
         ctrl_outer.setContentsMargins(0, 0, 0, 0)
         ctrl_outer.setSpacing(0)
 
-        # 窗口不高时这一页可以自己滚动，不挤压内容
+        # 窗口矮的时候这页能滚
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.NoFrame)
@@ -94,7 +76,6 @@ class 右侧控制栏(QFrame):
             self.body.addWidget(card)
         self.body.addStretch(1)
 
-        # 设备状态
         self.conn_label = QLabel("未连接")
         self.conn_label.setObjectName("ctrlValue")
         self.lay_device.addWidget(self.conn_label)
@@ -103,7 +84,6 @@ class 右侧控制栏(QFrame):
         self.device_name_label.setWordWrap(True)
         self.lay_device.addWidget(self.device_name_label)
 
-        # 滤波开关（默认全开）
         self.chk_bandpass = QCheckBox("带通 20–450 Hz")
         self.chk_bandpass.setChecked(True)
         self.chk_bandpass.setCursor(Qt.PointingHandCursor)
@@ -117,28 +97,23 @@ class 右侧控制栏(QFrame):
         ftip.setWordWrap(True)
         self.lay_filter.addWidget(ftip)
 
-        # IMU 姿态（3D 方块 + 读数 + 轮询开关 + 零位校准）
         self.imu_panel = IMU面板()
         self.lay_imu.addWidget(self.imu_panel)
 
         self.tabs.addTab(self.tab_control, "控制")
 
-        # ---------------- 调试页 ----------------
         self.tab_debug = QWidget()
         self.debug_lay = QVBoxLayout(self.tab_debug)
         self.debug_lay.setContentsMargins(0, 0, 0, 0)
         self.debug_lay.setSpacing(0)
         self.tabs.addTab(self.tab_debug, "调试")
 
-        # 各页面挂上来的控件（attach 时填充）
+        # attach 时填
         self.monitor = None
         self.capture = None
         self.training = None
 
-    # ==================== 内部小工具 ====================
-
     def _group(self, title):
-        """一个带标题的小卡片，返回 (卡片, 卡片里的竖排布局)"""
         card = QFrame()
         card.setObjectName("infoCard")
         lay = QVBoxLayout(card)
@@ -181,48 +156,41 @@ class 右侧控制栏(QFrame):
             except Exception:
                 pass
 
-    # ==================== 对接各页面 ====================
-
     def attach(self, monitor, capture, training, debug_view=None):
-        """把各页面里的操作控件、以及整个设备调试视图搬进这一栏。"""
+        """把各页面的控件搬进来。"""
         self.monitor = monitor
         self.capture = capture
         self.training = training
 
-        # 设备状态：采样率 / 接收帧率徽标本来就由监视页的定时器刷新
+        # 采样率和帧率徽标由监视页的定时器刷
         self.lay_device.addWidget(monitor.fs_badge)
         self.lay_device.addWidget(monitor.fps_badge)
 
-        # 采集（硬件）
         self.lay_capture.addLayout(
             self._pair(monitor.btn_acq_start, monitor.btn_acq_stop))
         self.lay_capture.addWidget(monitor.rate_box)
 
-        # 录制波形（监视页那份 CSV）
         self.lay_record.addLayout(self._pair(monitor.btn_rec))
         self.lay_record.addWidget(monitor.rec_label)
         self.lay_record.addWidget(self._open_btn("recordings"))
 
-        # 自采数据集（数据采集页那份，带 meta.json）
         self.lay_dataset.addLayout(
             self._pair(capture.btn_start, capture.btn_stop))
         self.lay_dataset.addWidget(capture.状态)
         self.lay_dataset.addWidget(capture.路径)
         self.lay_dataset.addWidget(self._open_btn("captured_data"))
 
-        # 标定采集（用户迁移 → 标定采集 页那两个按钮）
         self.lay_train.addLayout(self._pair(training.sb, training.eb))
         tip = QLabel("动作提示见「用户迁移 → 标定采集」页")
         tip.setObjectName("hintText")
         tip.setWordWrap(True)
         self.lay_train.addWidget(tip)
 
-        # 设备调试（整页搬进来常驻）
         if debug_view is not None:
             self.debug_lay.addWidget(debug_view)
 
     def set_connected(self, connected, device_name=""):
-        """连接状态变化：更新状态文字，并统一禁用/放开采集类操作。"""
+        """连上或断开时更新状态，采集类操作跟着锁。"""
         C = PixelTheme.COLORS
         self.conn_label.setText("已连接" if connected else "未连接")
         self.conn_label.setStyleSheet(
@@ -230,7 +198,7 @@ class 右侧控制栏(QFrame):
             "font-size:15px;font-weight:bold;background:transparent;"
         )
         self.device_name_label.setText(device_name or "—")
-        # 滤波开关和设备状态不禁用；调试页始终可用（断线后还要看日志）
+        # 滤波和调试页不锁，断线后还要看日志
         for card in (self.grp_capture, self.grp_record,
                      self.grp_dataset, self.grp_train):
             card.setEnabled(bool(connected))

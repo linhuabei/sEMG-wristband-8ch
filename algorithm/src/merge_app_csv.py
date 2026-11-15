@@ -1,22 +1,8 @@
 # -*- coding: utf-8 -*-
-r"""把「上位机录的 CSV」和「参考角度 CSV」按时间戳合并成自采数据格式 .npz。
+"""把上位机录的 CSV 和参考角度 CSV 按时间戳合并成自采格式 .npz。
 
-上位机「交互训练」页存出来的 CSV 长这样（第一行表头）：
-    timestamp,gesture_code,CH1,CH2,...,CH8
-参考角度（数据手套 / 动捕 / 弯曲传感器）另存一份 CSV，需要有一列时间戳 + 若干角度列。
-
-本脚本做的事：
-  1. 读上位机 CSV 的 8 通道肌电和时间戳；
-  2. 把参考角度按时间戳**线性插值**到肌电的每个采样点上；
-  3. 自动推断采样率 fs、自动给每次重复编号 trial（同一个手势第几次出现）；
-  4. 写成 custom_dataset.py 能直接读的 .npz。
-
-用法：
-    python merge_app_csv.py --app-csv ../training_data/xxx/training_xxx.csv \
-        --ref-csv  D:/参考角度/手套.csv --out D:/自采数据/S01_ses1.npz --subject 1
-
-先自测（造两份假 CSV，跑通整条链）：
-    python merge_app_csv.py --self-test
+上位机那份的表头是 timestamp,gesture_code,CH1..CH8，参考角度那份要有一列时间戳
+加若干角度列；采样率和 trial 都在这里顺手推出来。
 """
 import argparse
 import csv
@@ -58,13 +44,13 @@ def merge(app_csv, ref_csv, out_path, subject=1, session=1, ref_time_col=None,
         ang_cols = [c.strip() for c in ref_angle_cols.split(",")]
     else:
         ang_cols = [h for h in head_r if h != t_ref_name]
+    # 两套设备时钟对不齐，角度只能按时间戳插到肌电的每个点上
     angles = np.stack([np.interp(t, t_ref, R[c]) for c in ang_cols], axis=1).astype(np.float32)
 
     if fs is None:
         dt = np.median(np.diff(t))
         fs = int(round(1.0 / dt)) if dt > 0 else 2000
-    # trial：同一个手势**第几段连续出现** = 第几次重复
-    # （上位机里一个手势会连续采几秒，所以按"连续段"计数，而不是按采样点）
+    # 一个手势会连着采几秒，所以按连续段数第几次重复，不是按采样点
     trial = np.zeros(len(code), dtype=np.int16)
     if trial_mode == "auto":
         seen = {}
@@ -86,14 +72,14 @@ def merge(app_csv, ref_csv, out_path, subject=1, session=1, ref_time_col=None,
 
 
 def self_test(tmp=None):
-    """造两份假 CSV（肌电 + 参考角度）并跑一遍合并 + 读取。"""
+    """造两份假 CSV 跑一遍合并。"""
     import tempfile
     d = Path(tmp) if tmp else Path(tempfile.mkdtemp(prefix="merge_selftest_"))
     d.mkdir(parents=True, exist_ok=True)
     fs, dur = 2000, 84.0
     T = int(fs * dur)
     t = np.arange(T) / fs + 1780000000.0
-    # 造 6 轮，每轮依次做 0~6 号动作（每段 2 s），这样 trial 会出现 1..6
+    # 6 轮，每轮 0~6 号动作各 2 s，trial 正好是 1..6
     一段 = T // (6 * 7)
     code = np.concatenate([np.repeat(np.arange(0, 7), 一段) for _ in range(6)])
     code = np.pad(code, (0, T - len(code)), mode="edge")
@@ -104,7 +90,7 @@ def self_test(tmp=None):
         w.writerow(["timestamp", "gesture_code"] + [f"CH{i}" for i in range(1, 9)])
         for i in range(T):
             w.writerow([f"{t[i]:.6f}", int(code[i])] + [f"{v:.8f}" for v in emg[i]])
-    # 参考角度：时间戳略有偏差（模拟不同设备时钟）
+    # 参考角度故意错开 1 ms，模拟两台设备的时钟差
     t_ref = t[::2] + 0.001
     angles = np.stack([np.sin(2 * np.pi * 0.5 * (t - t[0]) + k) for k in range(21)], axis=1)
     ref_csv = d / "参考角度.csv"

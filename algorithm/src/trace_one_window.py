@@ -1,13 +1,5 @@
 # -*- coding: utf-8 -*-
-"""把「一次推理」从头到尾打印出来，看看到底有没有黑箱。
-
-流程：从缓存里取一个真实的测试窗口（8 通道 × 200 点，标签 = 握拳），
-一步一步算下去，每一层打印形状和数值；并且**手算一个卷积**去和程序结果对照。
-
-只依赖 numpy（和上位机插件用的是同一个引擎），不需要 torch。
-
-用法：python trace_one_window.py
-"""
+"""把一个真实窗口从输入一路算到概率，每层的形状和数值都打出来。"""
 import importlib.util
 import sys
 from pathlib import Path
@@ -21,7 +13,7 @@ from preprocess import causal_stream_filter, rolling_zscore
 np.set_printoptions(precision=4, suppress=True, linewidth=140)
 
 
-def load_engine() -> object:
+def load_engine():
     path = PLUGIN_DIR / "推理引擎_纯NumPy.py"
     spec = importlib.util.spec_from_file_location("nina_cnn_numpy", str(path))
     mod = importlib.util.module_from_spec(spec)
@@ -34,12 +26,12 @@ def main():
     eng = load_engine()
     model = eng.NumpyCNNTransformer(str(PLUGIN_DIR / "模型权重_手势.npz"))
 
-    # ---- 取一个真实窗口：受试者 1 的测试集里，标签为「握拳(1)」的第一个窗口 ----
+    # 受试者 1 测试集里第一个「握拳」窗口
     cfg = Config()
     sig = prepare_subject(1, cfg)
     _, _, test_pos = build_index([sig], cfg)
     W = cfg.window.length
-    # test_pos 的每一行是 (受试者下标, 窗口起始点)，注意别把 0 当成起始点
+    # 每行是 (受试者下标, 起点)，别把下标 0 当成起点
     st = next(int(st) for _, st in test_pos
               if int(sig.labels[int(st) + W - 1]) == 6)      # NinaPro 6 号动作 = 握拳
     x = np.ascontiguousarray(sig.emg[st:st + W].T, dtype=np.float64)   # (8, 200)
@@ -48,15 +40,14 @@ def main():
     print(f"形状 (通道, 时刻) = {x.shape}，也就是 {x.size} 个数字")
     print(f"每个通道前 6 个数（已标准化，0 = 该通道均值）：\n{x[:, :6]}")
 
-    # ---- 第 1 层卷积 ----
     h = eng.conv1d_same(x[None], model.w["conv1.weight"])
     print("\n" + "=" * 78)
     print(f"[卷积 1] Conv1d(8→32, 核长 5)：{x.shape} -> {h.shape}，参数是 32×8×5 = 1280 个数")
     W1 = model.w["conv1.weight"]                     # (32, 8, 5)
-    o, t = 0, 100                                    # 以「第 0 号核、第 100 个时刻」为例手算
+    o, t = 0, 100                                    # 拿 0 号核、100 号时刻手算
     kern, seg = W1[o, 0, :], x[0, t - 2:t + 3]       # padding=2，所以取 t-2..t+2
     manual_one = float(np.dot(kern, seg))
-    # 关键：卷积是"对所有输入通道求和"，所以要把 8 个通道各算一次再相加
+    # 卷积要把 8 个输入通道各算一遍再加总
     manual_all = float(sum(np.dot(W1[o, c, :], x[c, t - 2:t + 3])
                            for c in range(x.shape[0])))
     print(f"  手算第 0 号卷积核（位置 t={t}）：")
@@ -67,7 +58,6 @@ def main():
     print("  → 一个卷积核 = 5 个权重和 5 个输入逐项相乘再相加，再把 8 个通道的结果加总。")
     print("    32 个核同时对 8 个通道做这件事，就得到 32×200 个数。")
 
-    # ---- 后面的层，逐步打印 ----
     h = eng.relu(model._bn(h, "bn1"))
     h = eng.maxpool1d2(h)
     print(f"\n[批归一化+ReLU+最大池化] {h.shape}（长度 200 → 100）")

@@ -1,11 +1,8 @@
 # -*- coding: utf-8 -*-
-"""用「严格划分」重新评估已经训练好的模型（不需要重训）。
+"""用严格划分把训好的模型重新评一遍，不用重训。
 
-严格划分 = 窗口内 200 个采样点必须全部落在同一个重复段里（require_same_repetition=True），
-把跨重复边界的窗口（测试集里约 1.1%）全部剔掉，再算一遍指标，
-用来量化"跨段窗口"到底有没有把成绩抬高。
-
-用法：python recheck_clean.py --ckpt ../outputs/ex1_persubject_angles/subjects/S3.pt
+严格 = 窗口内 200 个点全落在同一个重复段里（require_same_repetition），
+把跨重复边界的窗口剔掉再看指标，用来量一量跨段窗口到底把成绩抬了多少。
 """
 import argparse
 from pathlib import Path
@@ -74,7 +71,6 @@ def run_once(ckpt_path, strict):
 
 
 def aggregate(rows, cfg_model, pure_reg):
-    """把多位受试者的结果合并成一份汇总指标。"""
     y_true = np.concatenate([r["_y_true"] for r in rows])
     y_pred = np.concatenate([r["_y_pred"] for r in rows])
     out = {"n_windows": int(y_true.size)}

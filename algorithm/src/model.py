@@ -1,19 +1,8 @@
 # -*- coding: utf-8 -*-
-"""CNN-Transformer 混合模型（对应项目书 2.3.5 节）。
+"""CNN-Transformer：输入 (B, 8, 200)，输出手势 logits，多任务时再带 21 路关节角。
 
-输入:  (B, C=8, T=200)   8 通道、100 ms（2 kHz）
-结构:
-  ① 卷积特征提取  Conv1d(8→32, k=5) + BN + ReLU + MaxPool(2)
-                  Conv1d(32→64, k=5) + BN + ReLU + MaxPool(2)   →  (B, 64, 50)
-  ② 位置编码 + 2 层 Transformer 编码器（8 头自注意力 + 深度可分离卷积前馈 + 残差/层归一化）
-  ③ 时间维全局平均池化 → Dropout → 全连接分类头（18 类：休息 + 17 个动作）
-     （多任务时再加一个线性回归头输出 21 路关节角）
-
-为什么要 CNN + Transformer：
-  * 1D-CNN 的卷积核只覆盖局部几十毫秒，擅长抓“肌电爆发/波形局部形状”，参数少、好训练；
-  * 自注意力让每个时间片都能直接看到其它时间片和其它通道，能建模“屈肌-伸肌”跨通道的
-    协同发放关系，这是纯 CNN 感受野不容易覆盖的；
-  * 两者结合后在相同参数量下比单纯 CNN/LSTM 更稳，且注意力可以并行算，推理延迟低。
+卷积抓几十毫秒内的局部波形，注意力管跨通道（屈肌/伸肌一起发力的那种关系），
+两边加起来参数比纯 CNN 少，注意力还能并行算，推理延迟低。
 """
 import math
 
@@ -25,9 +14,9 @@ from config import ModelConfig
 
 
 class DepthwiseSeparableFFN(nn.Module):
-    """沿时间轴的深度可分离卷积前馈（轻量化，替代标准 Transformer 的两层全连接）。"""
+    """时间轴上的深度可分离卷积，替掉标准 Transformer 的两层全连接。"""
 
-    def __init__(self, d_model: int, dim_ff: int, kernel: int = 3, dropout: float = 0.1):
+    def __init__(self, d_model, dim_ff, kernel=3, dropout=0.1):
         super().__init__()
         self.depthwise = nn.Conv1d(d_model, d_model, kernel,
                                    padding=kernel // 2, groups=d_model)
@@ -44,9 +33,9 @@ class DepthwiseSeparableFFN(nn.Module):
 
 
 class LiteEncoderLayer(nn.Module):
-    """Pre-LN 的编码器层：多头自注意力 + 深度可分离卷积前馈 + 残差。"""
+    """Pre-LN 的编码器层：多头注意力 + 卷积前馈 + 两处残差。"""
 
-    def __init__(self, d_model: int, n_heads: int, dim_ff: int, dropout: float):
+    def __init__(self, d_model, n_heads, dim_ff, dropout):
         super().__init__()
         self.norm1 = nn.LayerNorm(d_model)
         self.attn = nn.MultiheadAttention(d_model, n_heads, dropout=dropout,
@@ -63,8 +52,8 @@ class LiteEncoderLayer(nn.Module):
         return x
 
 
-def sinusoidal_encoding(seq_len: int, d_model: int) -> torch.Tensor:
-    """经典正弦位置编码 (1, T, D)。"""
+def sinusoidal_encoding(seq_len, d_model):
+    """经典正弦位置编码，(1, T, D)。"""
     pos = torch.arange(seq_len, dtype=torch.float32).unsqueeze(1)
     div = torch.exp(torch.arange(0, d_model, 2, dtype=torch.float32)
                     * (-math.log(10000.0) / d_model))
@@ -75,12 +64,12 @@ def sinusoidal_encoding(seq_len: int, d_model: int) -> torch.Tensor:
 
 
 class CNNTransformer(nn.Module):
-    def __init__(self, cfg: ModelConfig, in_channels: int = 8, seq_len: int = 200):
+    def __init__(self, cfg, in_channels=8, seq_len=200):
         super().__init__()
         self.cfg = cfg
         self.multi_task = cfg.multi_task
 
-        # ① 卷积特征提取
+        # 两层卷积各池化一次，时间轴缩到 1/4
         self.conv1 = nn.Conv1d(in_channels, cfg.conv1_channels, cfg.kernel_size,
                                padding=cfg.kernel_size // 2, bias=False)
         self.bn1 = nn.BatchNorm1d(cfg.conv1_channels)
@@ -90,7 +79,6 @@ class CNNTransformer(nn.Module):
         self.bn2 = nn.BatchNorm1d(cfg.d_model)
         self.pool2 = nn.MaxPool1d(2)
 
-        # ② 位置编码 + Transformer 编码器
         seq2 = seq_len // 4
         if cfg.use_pos_encoding:
             self.register_buffer("pos_enc", sinusoidal_encoding(seq2, cfg.d_model),
@@ -104,7 +92,6 @@ class CNNTransformer(nn.Module):
         self.norm = nn.LayerNorm(cfg.d_model)
         self.drop = nn.Dropout(cfg.dropout)
 
-        # ③ 输出头
         self.head_gesture = nn.Linear(cfg.d_model, cfg.n_classes)
         if self.multi_task:
             self.head_angles = nn.Linear(cfg.d_model, cfg.n_angles)
@@ -121,12 +108,12 @@ class CNNTransformer(nn.Module):
 
     def forward(self, x):
         h = self.features(x)
-        z = self.drop(h.mean(dim=1))         # 全局平均池化
+        z = self.drop(h.mean(dim=1))         # 时间维全局平均
         out = {"logits": self.head_gesture(z)}
         if self.multi_task:
             out["angles"] = self.head_angles(z)
         return out
 
 
-def count_parameters(model: nn.Module) -> int:
+def count_parameters(model):
     return sum(p.numel() for p in model.parameters() if p.requires_grad)

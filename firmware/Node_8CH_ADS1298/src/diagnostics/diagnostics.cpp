@@ -20,18 +20,19 @@ bool i2cAnyDevice(TwoWire *bus) {
 }
 
 String scanI2CBus(TwoWire *bus, const char *tag) {
-  String devices = tag;
-  int count = 0;
+  String out = tag;
+  int n = 0;
+  // 1~126 挨个问一遍，谁应答就记下来
   for (uint8_t addr = 1; addr < 127; addr++) {
     bus->beginTransmission(addr);
     if (bus->endTransmission() == 0) {
-      if (count > 0) devices += ",";
-      devices += "0x" + String(addr, HEX);
-      count++;
+      if (n > 0) out += ",";
+      out += "0x" + String(addr, HEX);
+      n++;
     }
   }
-  if (count == 0) devices += "none";
-  return devices;
+  if (n == 0) out += "none";
+  return out;
 }
 
 }  // namespace

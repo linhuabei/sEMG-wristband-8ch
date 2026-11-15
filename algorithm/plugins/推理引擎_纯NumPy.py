@@ -1,13 +1,9 @@
 # -*- coding: utf-8 -*-
-"""把训练好的 CNN-Transformer 用纯 NumPy 跑推理（不依赖 torch）。
+"""用纯 NumPy 跑 CNN-Transformer，不依赖 torch。
 
-为什么要有这个东西：
-  上位机的运行环境（.venv）里只有 numpy/scipy/PyQt5，没有 torch。
-  训练完把权重导出成 .npz，再用这份前向实现跑推理，插件就能直接在上位机里用，
-  也方便以后移植到嵌入式端（每个算子都是卷积/矩阵乘/softmax，好量化）。
-
-  * export_numpy.py 负责把 best.pt -> model_numpy.npz
-  * 这个文件负责 npz -> 前向计算，数值与 PyTorch 版本一致（见 verify_numpy.py）
+上位机 .venv 里没有 torch，训练完先用 export_numpy.py 把 best.pt 导出成 npz，
+再由这里做前向。数值和 PyTorch 对过（verify_numpy.py），算子只有卷积、
+矩阵乘和 softmax，以后往嵌入式搬也方便。
 """
 import json
 
@@ -15,7 +11,6 @@ import numpy as np
 
 
 def _erf(x):
-    """math.erf 的向量化版本（gelu 精确版要用）。"""
     from math import erf
     return np.vectorize(erf, otypes=[np.float64])(x)
 
@@ -40,7 +35,7 @@ def softmax(x, axis=-1):
 
 
 def conv1d_same(x, weight, bias=None, pad=None):
-    """x: (B, C, T)，weight: (O, C, K)，stride=1，padding 默认 K//2（保持长度）。"""
+    """x: (B, C, T)，weight: (O, C, K)，stride=1，padding 默认 K//2 保持长度。"""
     B, C, T = x.shape
     O, _, K = weight.shape
     if pad is None:
@@ -56,7 +51,7 @@ def conv1d_same(x, weight, bias=None, pad=None):
 
 
 def conv1d_depthwise_same(x, weight, bias=None):
-    """groups=C 的深度卷积。weight: (C, 1, K)。"""
+    """groups=C 的深度卷积，weight: (C, 1, K)。"""
     B, C, T = x.shape
     K = weight.shape[-1]
     pad = K // 2
@@ -76,7 +71,7 @@ def maxpool1d2(x):
 
 
 class NumpyCNNTransformer:
-    """与 model.CNNTransformer 数值等价的前向实现。"""
+    """和 model.CNNTransformer 数值等价的前向。"""
 
     def __init__(self, npz_path):
         with np.load(npz_path, allow_pickle=False) as z:
@@ -88,7 +83,6 @@ class NumpyCNNTransformer:
                              if k.startswith("encoder.")})
         self.multi_task = any(k.startswith("head_angles") for k in self.w)
 
-    # ---------- 基础算子 ----------
     def _bn(self, x, p):
         g = self.w[f"{p}.weight"].reshape(1, -1, 1)
         b = self.w[f"{p}.bias"].reshape(1, -1, 1)
@@ -126,9 +120,8 @@ class NumpyCNNTransformer:
                         self.w[f"{p}.ffn.pointwise2.bias"])
         return h.transpose(0, 2, 1)
 
-    # ---------- 整体前向 ----------
     def features(self, x):
-        """x: (B, C, T) float -> (B, T//4, D)。"""
+        """x: (B, C, T)，返回 (B, T//4, D)。"""
         x = np.asarray(x, dtype=np.float64)
         if x.ndim == 2:
             x = x[None, ...]
@@ -163,7 +156,7 @@ class NumpyCNNTransformer:
 
 
 def export_weights(state_dict, out_path, extra=None):
-    """torch state_dict -> npz（浮点存 float32，插件里计算会自动升到 float64）。"""
+    """torch 的 state_dict 存成 npz，浮点用 float32，读出来计算时会自动升到 float64。"""
     payload = {k: v.detach().cpu().numpy().astype(np.float32)
                for k, v in state_dict.items()}
     if extra:

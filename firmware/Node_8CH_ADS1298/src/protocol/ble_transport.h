@@ -16,7 +16,7 @@ bool isConnected();
 bool notify(const uint8_t *data, size_t len);
 void sendText(const String &msg);
 
-// 当前连接协商到的 ATT MTU；没连接时返回 23。
+// 协商出来的 ATT MTU，没连上时是 23
 uint16_t peerMtu();
 
 }  // namespace ble

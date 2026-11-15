@@ -41,6 +41,7 @@ size_t frameLength() { return s_bits24 ? EMG_24BIT_FRAME : EMG_16BIT_FRAME; }
 void flush() {
   if (s_batch_count == 0) return;
   const size_t len = s_batch_count * frameLength();
+  // 发送失败只记个数，不重发，实时数据丢一包就丢一包
   if (s_sender != nullptr && s_sender(s_buffer, len)) {
     s_packet_count++;
   } else {

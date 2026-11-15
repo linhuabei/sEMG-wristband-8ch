@@ -1,16 +1,5 @@
 # -*- coding: utf-8 -*-
-r"""用「动作模板库」给新用户的数据生成**伪标签**（不需要数据手套）。
-
-思路（就是"用起止手势标定"那套）：
-  1. 新用户在上位机里做固定动作，程序知道"每一段是什么动作"（gesture_code / label 切换处）；
-  2. 每个动作的关节角轨迹形状，用**别人的平均模板**（模板库）代替；
-  3. 段内把模板按时间拉伸到该段实际长度，休息段填"静息姿态"；
-  4. 得到逐采样点的伪角度 → 拿去微调模型（真手套数据只留作最终评估）。
-
-用法：
-    python make_pseudo_labels.py --template ../outputs/运动学模板.npz \
-        --in-dir ../outputs/自采格式样例 --out-dir ../outputs/自采格式样例_伪标签 --subjects 2
-"""
+"""没有数据手套时，拿别人的动作模板给新录的数据生成伪角度。"""
 import argparse
 from pathlib import Path
 
@@ -20,7 +9,7 @@ from shared_kinematics import action_segments, resample_time
 
 
 def build_pseudo(label, 模板, 静息, n_angles, T0):
-    """按 label 的连续段，把模板铺成逐采样点的伪角度。"""
+    """按 label 的连续段，把模板拉伸成逐采样点的角度。"""
     out = np.tile(静息.astype(np.float64), (len(label), 1))
     for m in range(1, 18):
         if f"动作{m}" not in 模板:
@@ -71,7 +60,7 @@ def main():
         out_path = out_dir / f.name
         np.savez(out_path, **{**rec, "angles": pseudo})
         msg = f"  {f.name} -> {out_path.name}：伪标签 {pseudo.shape}"
-        if "angles" in rec:                     # 有真值就顺手量一下伪标签质量（仅用于分析）
+        if "angles" in rec:                     # 有真值就顺手量一下伪标签质量
             true = np.asarray(rec["angles"], dtype=np.float64)
             rs = [np.corrcoef(pseudo[:, c], true[:, c])[0, 1]
                   for c in range(pseudo.shape[1])

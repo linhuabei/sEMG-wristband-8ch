@@ -62,8 +62,8 @@ void begin() {
   s_tx_mutex = xSemaphoreCreateMutex();
 
   BLEDevice::init(DEVICE_NAME);
-  esp_err_t mtu_rc = BLEDevice::setMTU(BLE_LOCAL_MTU);
-  Serial.printf("[BLE] local MTU set rc=%d\n", mtu_rc);
+  esp_err_t rc = BLEDevice::setMTU(BLE_LOCAL_MTU);
+  Serial.printf("[BLE] local MTU set rc=%d\n", rc);
 
   s_server = BLEDevice::createServer();
   s_server->setCallbacks(new ServerCallbacks());
@@ -80,11 +80,11 @@ void begin() {
   s_characteristic->addDescriptor(new BLE2902());
   service->start();
 
-  BLEAdvertising *advertising = s_server->getAdvertising();
-  advertising->addServiceUUID(SERVICE_UUID);
-  advertising->setScanResponse(true);
-  advertising->setMinPreferred(0x06);
-  advertising->setMaxPreferred(0x12);
+  BLEAdvertising *adv = s_server->getAdvertising();
+  adv->addServiceUUID(SERVICE_UUID);
+  adv->setScanResponse(true);
+  adv->setMinPreferred(0x06);
+  adv->setMaxPreferred(0x12);
   s_server->startAdvertising();
 
   Serial.printf("[BLE] advertising started, name=%s\n", DEVICE_NAME);
@@ -96,9 +96,10 @@ bool isConnected() { return s_connected; }
 bool notify(const uint8_t *data, size_t len) {
   if (!s_connected || s_characteristic == nullptr || len == 0) return false;
   if (s_tx_mutex == nullptr) return false;
+  // 20ms 还拿不到锁就丢这一包，别把采样循环堵住
   if (xSemaphoreTake(s_tx_mutex, pdMS_TO_TICKS(20)) != pdTRUE) return false;
 
-  // BLE 库的 setValue 参数不是 const，这里只读数据，转换是安全的。
+  // 库的 setValue 要的是非 const 指针，这里只读，转一下没事
   s_characteristic->setValue((uint8_t *)data, len);
   s_characteristic->notify();
   xSemaphoreGive(s_tx_mutex);

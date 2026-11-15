@@ -1,9 +1,4 @@
-"""
-设备调试视图（引脚控制 + 调试工具 + 命令台）
-
-现在整块常驻在右侧「硬件控制」栏的「调试」标签页里，所以是紧凑单列布局，
-不再单独占一个导航页面。
-"""
+"""引脚控制 + 调试工具 + 命令台，塞在右侧常驻栏的「调试」标签里，布局是紧凑单列。"""
 from PyQt5.QtCore import Qt, QTimer
 from PyQt5.QtGui import QFont
 from PyQt5.QtWidgets import (QFrame, QHBoxLayout, QLabel,
@@ -26,10 +21,7 @@ class DeviceDetailView(QWidget):
         self.refresh_timer.timeout.connect(self._refresh_status)
         self.refresh_timer.start(2000)
 
-    # ==================== UI ====================
-
     def _init_ui(self):
-        """紧凑单列布局：整个调试功能要塞进右侧常驻栏（约 300px 宽）里"""
         main_layout = QVBoxLayout(self)
         main_layout.setContentsMargins(12, 12, 12, 12)
         main_layout.setSpacing(10)
@@ -44,7 +36,7 @@ class DeviceDetailView(QWidget):
         main_layout.addWidget(self._build_console_card(), 1)
 
     def _build_pin_panel(self):
-        """紧凑引脚列表：GPIO + 名称 + 状态 + [1][0][读]（整块可滚动）"""
+        # 栏子只有 300px 宽，13 行引脚放不下，套个滚动区
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.NoFrame)
@@ -139,8 +131,8 @@ class DeviceDetailView(QWidget):
                     row.addWidget(btn)
                 layout.addLayout(row)
 
-        # 开始/停止采集、1000/2000Hz 已经并进右侧常驻「硬件控制」栏，
-        # 这一页只留调试工具（控制台里照样可以手敲 EMG_START 等命令）。
+        # 开始/停止采集和 1000/2000Hz 已经挪到右边常驻栏了，
+        # 这里只放调试工具，命令台上还是能手敲 EMG_START。
         add_group("调试工具", [
             [("I2C 扫描", self._scan_i2c),
              ("SPI 测试", self._spi_test)],
@@ -193,8 +185,6 @@ class DeviceDetailView(QWidget):
             lambda msg: self._log(f"! {msg}")
         )
 
-    # ==================== 命令 ====================
-
     def _set_pin(self, pin, value):
         self.device_manager.set_pin(pin, value)
         self._log(f"> PIN{pin}={value}")
@@ -216,29 +206,25 @@ class DeviceDetailView(QWidget):
         self._log("> SPI_TEST")
 
     def _ads_init(self):
-        """重新初始化 ADS1298 寄存器"""
         self.device_manager.ads_init()
         self._log("> ADS_INIT")
 
     def _ads_test_toggle(self):
-        """切换 ADS1298 内部测试信号（约 2Hz 方波），验证 ADC+SPI+蓝牙整条链路"""
+        # 内部测试信号是约 2Hz 方波，能一路验到 ADC+SPI+蓝牙
         self._ads_test_on = not getattr(self, "_ads_test_on", False)
         cmd = "ADS_TEST=1" if self._ads_test_on else "ADS_TEST=0"
         self.device_manager.send_esp_command(cmd)
         self._log(f"> {cmd}")
 
     def _start_emg(self):
-        """开启 ADS1298 流式采集"""
         self.device_manager.start_emg()
         self._log("> EMG_START")
 
     def _stop_emg(self):
-        """停止流式采集"""
         self.device_manager.stop_emg()
         self._log("> EMG_STOP")
 
     def _read_imu(self):
-        """读一次 LSM6DSR 加速度/角速度"""
         self.device_manager.read_imu()
         self._log("> IMU")
 
@@ -256,8 +242,6 @@ class DeviceDetailView(QWidget):
             self.device_manager.send_esp_command(cmd)
             self._log(f"> {cmd}")
             self.cmd_input.clear()
-
-    # ==================== 响应 / 状态 ====================
 
     def _on_response(self, response):
         self._log(f"< {response}")

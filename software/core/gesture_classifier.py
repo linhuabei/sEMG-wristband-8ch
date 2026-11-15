@@ -1,9 +1,4 @@
-"""
-手势识别分类器模块
-
-默认是内置 RMS 阈值；也可以从“手势交互”页导入外部 .py 算法，
-TYPE=gesture 走手势信号，TYPE=angles 走 angles_ready 信号。
-"""
+"""手势识别：默认用 RMS 阈值，也可以换成“手势交互”页导入的算法。"""
 from PyQt5.QtCore import QObject, pyqtSignal
 import numpy as np
 
@@ -20,7 +15,6 @@ class GestureClassifier(QObject):
         self.current_gesture = '无'
         self.algorithm = None      # load_algorithm() 返回的 dict
 
-    # ---------- 外部算法管理 ----------
     def set_algorithm(self, algo):
         self.algorithm = algo
         self.current_gesture = '无'
@@ -34,7 +28,6 @@ class GestureClassifier(QObject):
             return "内置阈值"
         return self.algorithm["name"]
 
-    # ---------- 分类 ----------
     def classify(self, features):
         if self.algorithm is not None:
             self._classify_external(features)
@@ -45,7 +38,7 @@ class GestureClassifier(QObject):
         algo_type = self.algorithm["type"]
         try:
             result = self.algorithm["module"].predict({"features": features})
-        except Exception as exc:
+        except Exception:
             self.gesture_detected.emit("算法异常", 0.0)
             return
 
@@ -57,6 +50,7 @@ class GestureClassifier(QObject):
             self.angles_ready.emit(arr)
             return
 
+        # 算法返回 (手势, 置信度) 最好，只给一个名字也认
         if isinstance(result, (tuple, list)) and len(result) == 2:
             gesture, conf = result[0], float(result[1])
         else:

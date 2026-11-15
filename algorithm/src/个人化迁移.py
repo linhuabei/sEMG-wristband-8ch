@@ -1,22 +1,5 @@
 # -*- coding: utf-8 -*-
-r"""一键个人化迁移：把「上位机采的一段标定数据」变成「这个人的专用模型」。
-
-流程（全自动串起来）：
-    上位机采集的 CSV
-        ↓  ① 读出来（timestamp / gesture_code / CH1-8）
-        ↓  ② 如果有参考角度 CSV → 按时间戳合并；没有 → 用动作模板生成伪标签
-        ↓  ③ 微调（冻结卷积前端 + 小学习率，默认 16 轮）
-        ↓  ④ 导出新的权重，并自动备份/覆盖 plugins 里的那份
-
-用法（最简，只有上位机采的数据）：
-    python 个人化迁移.py --session "上位机/training_data/session_20260912_101530"
-
-带参考角度（有手套/动捕时，效果更好）：
-    python 个人化迁移.py --session "…” --ref-csv "D:/手套/角度.csv" --subject 1
-
-顺便生成一个双击就能跑的批处理：
-    python 个人化迁移.py --session "…” --make-bat
-"""
+"""把上位机采的一段标定数据训成本人的专用模型：整理 CSV、造标签、微调、导出权重。"""
 import argparse
 import csv
 import os
@@ -36,22 +19,19 @@ from merge_app_csv import _read_csv, _pick, merge
 
 
 def 找采集文件(会话目录):
-    """在 session_xxx 目录里找"上位机采集的"CSV。
-
-    注意：参考角度 CSV 也可能放在同一个目录里，所以要按表头判断——
-    必须含 gesture_code / label / code 这一列，才是上位机采集的文件。
-    """
+    """在 session 目录里挑出上位机采的那份 CSV，按表头认。"""
     def 有标签列(f):
         try:
             with open(f, "r", encoding="utf-8-sig", newline="") as fh:
                 head = next(csv.reader(fh), [])
-        except Exception:                                   # noqa: BLE001
+        except Exception:
             return False
         return any(h.strip().lower() in ("gesture_code", "label", "code") for h in head)
 
     d = Path(会话目录)
     if d.is_file() and d.suffix.lower() == ".csv":
         return d
+    # 参考角度的 CSV 也可能躺在同一个目录，只能靠 gesture_code 那一列区分
     候选 = sorted(d.rglob("training_*.csv")) or sorted(d.rglob("*.csv"))
     for f in 候选:
         if 有标签列(f):
@@ -62,7 +42,7 @@ def 找采集文件(会话目录):
 
 
 def 只存肌电(app_csv, out_path, subject):
-    """没有参考角度时：先把肌电+标签存成自采格式（角度留 0，稍后用模板填）。"""
+    """没有参考角度时，先把肌电和标签存成自采格式，角度留 0 回头用模板填。"""
     head, A = _read_csv(app_csv)
     t = A[_pick(head, ["timestamp", "time", "t"], "时间戳列")]
     code = A[_pick(head, ["gesture_code", "label", "code"], "标签列")]
@@ -92,7 +72,7 @@ def 只存肌电(app_csv, out_path, subject):
 def 跑(命令, 说明):
     print(f"\n>>> {说明}")
     print("    " + " ".join(str(c) for c in 命令))
-    # 子进程强制用 UTF-8，否则 Windows 下中文/上下标字符会因 GBK 编码报错
+    # 子进程强制 UTF-8，不然 Windows 下 GBK 编码碰到中文/上下标会直接报错
     env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUTF8="1")
     r = subprocess.run([str(命令[0]), "-X", "utf8"] + [str(c) for c in 命令[1:]],
                        cwd=str(本目录), env=env)
@@ -122,7 +102,6 @@ def main():
     工作目录.mkdir(parents=True, exist_ok=True)
     print(f"[1/5] 采集文件：{csv_path}\n      工作目录：{工作目录}")
 
-    # ---- ① / ② 生成自采格式（真标签 或 伪标签）----
     原始 = 工作目录 / f"S{args.subject:02d}_ses1.npz"
     训练数据目录 = 工作目录 / "训练数据"
     训练数据目录.mkdir(parents=True, exist_ok=True)
@@ -145,7 +124,6 @@ def main():
         评估目录 = 训练数据目录
         模式 = "伪标签"
 
-    # ---- ③ 微调 ----
     导出权重 = Path(args.out) if args.out else (工作目录 / f"个人化权重_S{args.subject}.npz")
     命令 = [sys.executable, "finetune.py", "--base", args.base,
             "--data-dir", 训练数据目录, "--eval-data-dir", 评估目录,
@@ -155,7 +133,6 @@ def main():
         命令.append("--freeze-front")
     跑(命令, f"微调（{模式}，{args.epochs} 轮）")
 
-    # ---- ④ 安装 ----
     目标 = PLUGIN_DIR / "模型权重_连续关节角.npz"
     if args.install:
         if 目标.exists():

@@ -1,10 +1,5 @@
 # -*- coding: utf-8 -*-
-"""把训练好的 best.pt 导出成纯 NumPy 权重（model_numpy.npz）并与 PyTorch 对数值校验。
-
-用法：
-    python export_numpy.py --ckpt ../outputs/ex1_gesture/best.pt
-    python export_numpy.py --ckpt ../outputs/ex1_multitask/best.pt --copy-to-plugin angle
-"""
+"""把训练好的 best.pt 导出成纯 NumPy 权重（model_numpy.npz），并对一遍数值。"""
 import argparse
 import json
 import shutil
@@ -18,7 +13,7 @@ from model import CNNTransformer
 from numpy_infer import NumpyCNNTransformer, export_weights
 
 
-def cfg_from_dict(d: dict) -> Config:
+def cfg_from_dict(d):
     cfg = Config()
     for name in ("data", "pre", "window", "model", "train"):
         obj = getattr(cfg, name)
@@ -54,12 +49,12 @@ def main():
         "emg_channels": list(cfg.data.emg_channels),
         "angle_keep_1based": [c + 1 for c in cfg.data.angle_keep],
         "fs": cfg.pre.fs,
-        # 连续输出用的逐通道仿射校准（在验证集上拟合，插件里直接乘加）
+        # 验证集上拟合的逐通道校准，插件里直接乘加
         "calibration": ckpt.get("calibration"),
     }, ensure_ascii=False))}
     export_weights(ckpt["state_dict"], out_path, extra=extra)
 
-    # ---- 数值校验：同一批输入，torch 与 numpy 前向结果应当一致 ----
+    # 同一批输入，torch 和 numpy 两边前向要对得上
     rng = np.random.default_rng(0)
     x = rng.normal(0, 1, size=(4, n_chan, cfg.window.length)).astype(np.float32)
     with torch.no_grad():
@@ -80,7 +75,7 @@ def main():
         raise SystemExit("与 PyTorch 数值不一致（分类头），请检查 numpy_infer.py")
 
     if args.copy_to_plugin:
-        # 插件目录里的中文文件名（插件按这个名字去找权重）
+        # 插件按这个中文文件名找权重
         name = {"gesture": "模型权重_手势.npz",
                 "angle": "模型权重_连续关节角.npz"}[args.copy_to_plugin]
         PLUGIN_DIR.mkdir(parents=True, exist_ok=True)

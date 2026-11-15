@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""公共小工具：随机种子、指标计算、结果落盘、绘图字体。"""
+"""零碎工具：随机种子、指标、存 JSON、matplotlib 中文字体。"""
 import json
 import random
 from pathlib import Path
@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 
 
-def set_seed(seed: int = 42):
+def set_seed(seed=42):
     random.seed(seed)
     np.random.seed(seed)
     import torch
@@ -15,7 +15,7 @@ def set_seed(seed: int = 42):
     torch.cuda.manual_seed_all(seed)
 
 
-def pick_device(device: str = "auto"):
+def pick_device(device="auto"):
     import torch
     if device == "auto":
         device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -31,15 +31,15 @@ def confusion_matrix(y_true, y_pred, n_classes):
     return cm
 
 
-def classification_metrics(y_true, y_pred, n_classes=None) -> dict:
-    """整体准确率 + 平衡准确率 + 宏平均 F1 + 每类 P/R/F1 + 混淆矩阵。"""
+def classification_metrics(y_true, y_pred, n_classes=None):
+    """准确率、平衡准确率、宏 F1、逐类 P/R/F1，还有混淆矩阵。"""
     y_true = np.asarray(y_true).astype(int)
     y_pred = np.asarray(y_pred).astype(int)
     if n_classes is None:
         n_classes = int(max(y_true.max(), y_pred.max())) + 1
     cm = confusion_matrix(y_true, y_pred, n_classes)
 
-    per_class = []
+    rows = []
     for c in range(n_classes):
         tp = cm[c, c]
         fp = cm[:, c].sum() - tp
@@ -48,14 +48,15 @@ def classification_metrics(y_true, y_pred, n_classes=None) -> dict:
         prec = tp / (tp + fp) if (tp + fp) else 0.0
         rec = tp / (tp + fn) if (tp + fn) else 0.0
         f1 = 2 * prec * rec / (prec + rec) if (prec + rec) else 0.0
-        per_class.append({"class": c, "precision": round(float(prec), 4),
-                          "recall": round(float(rec), 4), "f1": round(float(f1), 4),
-                          "support": int(support)})
+        rows.append({"class": c, "precision": round(float(prec), 4),
+                     "recall": round(float(rec), 4), "f1": round(float(f1), 4),
+                     "support": int(support)})
 
-    present = [m for m in per_class if m["support"] > 0]
+    # 平衡准确率和宏 F1 只在真出现过的类上平均
+    valid = [m for m in rows if m["support"] > 0]
     acc = float((y_true == y_pred).mean()) if y_true.size else 0.0
-    macro_f1 = float(np.mean([m["f1"] for m in present])) if present else 0.0
-    bal_acc = float(np.mean([m["recall"] for m in present])) if present else 0.0
+    macro_f1 = float(np.mean([m["f1"] for m in valid])) if valid else 0.0
+    bal_acc = float(np.mean([m["recall"] for m in valid])) if valid else 0.0
     mv = y_true > 0
     move_acc = float((y_true[mv] == y_pred[mv]).mean()) if mv.any() else 0.0
 
@@ -65,7 +66,7 @@ def classification_metrics(y_true, y_pred, n_classes=None) -> dict:
         "macro_f1": round(macro_f1, 4),
         "accuracy_movement_only": round(move_acc, 4),
         "n_samples": int(y_true.size),
-        "per_class": per_class,
+        "per_class": rows,
         "confusion_matrix": cm.tolist(),
     }
 
@@ -79,9 +80,9 @@ def save_json(obj, path):
 
 
 def regression_metrics(y_true, y_pred):
-    """连续关节角回归：逐通道的 MAE / RMSE / R² / 皮尔逊 r，以及它们的平均。
+    """关节角回归的 MAE / RMSE / R² / 皮尔逊 r。
 
-    R² 和 r 都是“逐通道算完再平均”，这样不会被量纲大的通道主导。
+    都是先逐通道算再平均，不然量纲大的通道会把结果带跑。
     """
     y_true = np.asarray(y_true, dtype=np.float64)
     y_pred = np.asarray(y_pred, dtype=np.float64)
@@ -104,14 +105,14 @@ def regression_metrics(y_true, y_pred):
         "rmse_per_channel": [round(float(v), 4) for v in rmse],
         "r2_per_channel": [round(float(v), 4) for v in r2],
         "pearson_per_channel": [round(float(v), 4) for v in r],
-        # 显示用：目标标准化后 ±3σ 映射到 0~90°，所以 1σ ≈ 15°
+        # 目标标准化后 ±3σ 对应 0~90°，所以 1σ 差不多 15°
         "mae_deg_mean": round(float(mae.mean()) * 15.0, 2),
         "mae_deg_per_channel": [round(float(v) * 15.0, 2) for v in mae],
     }
 
 
 def setup_matplotlib_chinese():
-    """让 matplotlib 能画中文（找不到中文字体就退回英文标签）。"""
+    """给 matplotlib 找个中文字体，找不到就退回默认。"""
     import matplotlib
     matplotlib.use("Agg")
     from matplotlib import font_manager

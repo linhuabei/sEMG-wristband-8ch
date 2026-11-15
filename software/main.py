@@ -1,6 +1,4 @@
-"""
-Node（御识）八通道sEMG采集手环上位机系统
-"""
+"""Node（御识）八通道 sEMG 采集手环上位机。"""
 import os
 import sys
 
@@ -24,7 +22,7 @@ from ui.themes.pixel_theme import PixelTheme
 from core.paths import _resource_root
 
 
-_main_windows = []  # 持有主窗口引用，避免被垃圾回收
+_main_windows = []  # 防止窗口被回收
 
 
 def main():

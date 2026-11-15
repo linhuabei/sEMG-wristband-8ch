@@ -1,6 +1,4 @@
-"""
-八通道实时波形监视界面
-"""
+"""八通道实时波形页。"""
 import csv
 import os
 import time
@@ -19,8 +17,7 @@ from ui.themes.pixel_theme import PixelTheme
 
 
 class ChannelMonitorView(QWidget):
-    """八通道实时波形监视视图"""
-
+    """8 路滚动波形，带录制和采样率切换。"""
 
     def __init__(self, signal_processor):
         super().__init__()
@@ -42,43 +39,41 @@ class ChannelMonitorView(QWidget):
         self._rec_path = None
         self.sample_rate = 1000
 
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 20, 24, 18)
-        layout.setSpacing(12)
+        root = QVBoxLayout(self)
+        root.setContentsMargins(24, 20, 24, 18)
+        root.setSpacing(12)
 
-        # 页面头
         self.fps_badge = PixelTheme.badge(
             "接收：-- 帧/s", PixelTheme.COLORS['text_secondary']
         )
         self.fs_badge = PixelTheme.badge("1000 Hz", PixelTheme.COLORS['secondary'])
-        # 采集工具栏：开始/停止 + 录制 + 采样率切换。
-        # 这些控件不再放在本页，而是由主窗口搬进右侧常驻「硬件控制」栏
-        # （ui/widgets/control_panel.py），所以这里只是个临时容器。
+
+        # 这几个控件实际摆在右侧的 control_panel 里，这里只管建出来
         self.ctrl_box = QWidget(self)
-        ctrl_layout = QHBoxLayout(self.ctrl_box)
-        ctrl_layout.setContentsMargins(0, 0, 0, 0)
-        ctrl_layout.setSpacing(6)
+        ctrl = QHBoxLayout(self.ctrl_box)
+        ctrl.setContentsMargins(0, 0, 0, 0)
+        ctrl.setSpacing(6)
         self.btn_acq_start = QPushButton("开始采集")
         self.btn_acq_start.setObjectName("acqStartBtn")
         self.btn_acq_start.setCursor(Qt.PointingHandCursor)
         self.btn_acq_start.clicked.connect(self._on_acq_start)
-        ctrl_layout.addWidget(self.btn_acq_start)
+        ctrl.addWidget(self.btn_acq_start)
         self.btn_acq_stop = QPushButton("停止采集")
         self.btn_acq_stop.setObjectName("acqStopBtn")
         self.btn_acq_stop.setCursor(Qt.PointingHandCursor)
         self.btn_acq_stop.clicked.connect(self._on_acq_stop)
-        ctrl_layout.addWidget(self.btn_acq_stop)
+        ctrl.addWidget(self.btn_acq_stop)
 
         self.btn_rec = QPushButton("开始录制")
         self.btn_rec.setObjectName("recBtn")
         self.btn_rec.setCursor(Qt.PointingHandCursor)
         self.btn_rec.clicked.connect(self._on_rec_clicked)
-        ctrl_layout.addWidget(self.btn_rec)
+        ctrl.addWidget(self.btn_rec)
 
         self.rate_box = QWidget()
-        rate_layout = QHBoxLayout(self.rate_box)
-        rate_layout.setContentsMargins(0, 0, 0, 0)
-        rate_layout.setSpacing(2)
+        rate_lay = QHBoxLayout(self.rate_box)
+        rate_lay.setContentsMargins(0, 0, 0, 0)
+        rate_lay.setSpacing(2)
         self.rate_group = QButtonGroup(self)
         self.rate_group.setExclusive(True)
         for sps in (1000, 2000):
@@ -90,18 +85,17 @@ class ChannelMonitorView(QWidget):
             btn.clicked.connect(lambda checked, s=sps: self._on_rate_clicked(s))
             self._rate_buttons[sps] = btn
             self.rate_group.addButton(btn)
-            rate_layout.addWidget(btn)
+            rate_lay.addWidget(btn)
         self.set_rate_control_enabled(False)
 
-        # 采样率/帧率徽标也交给右侧控制栏显示，页面只留标题与波形
+        # 徽标也挪去右侧了，页面只留标题和波形
         header, _ = PixelTheme.page_header(
             "连接与监视",
             "连接设备后显示 8 通道实时波形 · 滤波开关见右侧「硬件控制 → 滤波」",
             badges=[],
         )
-        layout.addLayout(header)
+        root.addLayout(header)
 
-        # 波形图区
         self.plot_widget = pg.GraphicsLayoutWidget()
         self.plot_widget.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.plot_widget.setBackground('#ffffff')
@@ -118,40 +112,38 @@ class ChannelMonitorView(QWidget):
             plot.setTitle(f'CH{i + 1}', color=self.ch_colors[i], size='11pt')
             plot.scene().sigMouseClicked.connect(self._on_mouse_clicked)
 
-            left = plot.getAxis('left')
-            left.setPen(pg.mkPen('#d3dde7'))
-            left.setTextPen('#5f7083')
-            left.setWidth(52)
-            left.setStyle(tickLength=-4)
-            left.setTickFont(QFont("Microsoft YaHei", 10))
+            y_axis = plot.getAxis('left')
+            y_axis.setPen(pg.mkPen('#d3dde7'))
+            y_axis.setTextPen('#5f7083')
+            y_axis.setWidth(52)
+            y_axis.setStyle(tickLength=-4)
+            y_axis.setTickFont(QFont("Microsoft YaHei", 10))
 
-            bottom = plot.getAxis('bottom')
-            bottom.setPen(pg.mkPen('#d3dde7'))
-            bottom.setTextPen('#5f7083')
-            bottom.setStyle(tickLength=-4)
-            bottom.setTickFont(QFont("Microsoft YaHei", 10))
+            x_axis = plot.getAxis('bottom')
+            x_axis.setPen(pg.mkPen('#d3dde7'))
+            x_axis.setTextPen('#5f7083')
+            x_axis.setStyle(tickLength=-4)
+            x_axis.setTickFont(QFont("Microsoft YaHei", 10))
 
             curve = plot.plot(pen=pg.mkPen(color=self.ch_colors[i], width=1.4))
             self.plots.append(plot)
             self.curves.append(curve)
 
-        # 波形网格留出呼吸感，避免 8 路挤在一起
+        # 8 路贴太紧会糊成一片，间距给大点
         self.plot_widget.ci.layout.setContentsMargins(2, 8, 2, 0)
         self.plot_widget.ci.layout.setSpacing(14)
 
-        layout.addWidget(self.plot_widget, 1)
+        root.addWidget(self.plot_widget, 1)
 
-        # 底栏
         bottom_bar = QHBoxLayout()
         bottom_bar.setContentsMargins(2, 0, 2, 0)
         hint = QLabel("波形按满量程归一化 · 标题显示实时 RMS · 右键菜单可自动缩放")
         hint.setObjectName("hintText")
         bottom_bar.addWidget(hint)
         bottom_bar.addStretch()
-        # 录制状态标签跟着「开始录制」按钮一起放进右侧控制栏
         self.rec_label = QLabel("录制：未开始")
         self.rec_label.setObjectName("recLabel")
-        layout.addLayout(bottom_bar)
+        root.addLayout(bottom_bar)
 
         self.frame_count = 0
         self.fps_timer = QTimer(self)
@@ -166,20 +158,20 @@ class ChannelMonitorView(QWidget):
 
     def _on_mouse_clicked(self, event):
         if event.button() == Qt.RightButton:
-            pos = event.screenPos().toPoint()
+            pt = event.screenPos().toPoint()
             for plot in self.plots:
                 if plot.isVisible():
                     menu = QMenu(self)
                     menu.setFont(QFont("Microsoft YaHei", 10))
-                    a1 = QAction("自动缩放", self)
-                    a1.triggered.connect(lambda checked, p=plot: p.autoRange())
-                    a2 = QAction("重置视图", self)
-                    a2.triggered.connect(
+                    act_auto = QAction("自动缩放", self)
+                    act_auto.triggered.connect(lambda checked, p=plot: p.autoRange())
+                    act_reset = QAction("重置视图", self)
+                    act_reset.triggered.connect(
                         lambda checked, p=plot: p.setYRange(-1.2, 1.2)
                     )
-                    menu.addAction(a1)
-                    menu.addAction(a2)
-                    menu.exec_(pos)
+                    menu.addAction(act_auto)
+                    menu.addAction(act_reset)
+                    menu.exec_(pt)
                     event.accept()
                     return
 
@@ -189,7 +181,7 @@ class ChannelMonitorView(QWidget):
             self.data_buffers[i][self.current_index] = filtered_data[i]
         self.current_index = (self.current_index + 1) % self.buffer_size
         self.frame_count += 1
-        # 录制中就把这一拍写进 CSV（和波形看到的是同一份滤波数据）
+        # 录的就是屏幕上这份滤波数据
         if self.recording and self._csv_writer is not None:
             row = [f"{time.time():.6f}"]
             row += [f"{float(v):.6f}" for v in filtered_data]
@@ -210,7 +202,6 @@ class ChannelMonitorView(QWidget):
         self.frame_count = 0
 
     def _update_ch_stats(self):
-        """每 500ms 把各通道最近窗口 RMS 刷到图标题"""
         if not self.has_data:
             return
         for i in range(self.channels):
@@ -223,7 +214,6 @@ class ChannelMonitorView(QWidget):
                 )
 
     def apply_trace_colors(self, colors):
-        """主题切换时同步更新曲线与标题颜色"""
         palette = list(colors)
         while len(palette) < self.channels:
             palette.extend(palette)
@@ -238,7 +228,7 @@ class ChannelMonitorView(QWidget):
             self._update_ch_stats()
 
     def clear_data(self):
-        """模式切换时清空显示缓冲，避免旧状态造成假信号"""
+        # 换模式时不清一下，波形会带着上一段的残留
         self.has_data = False
         self.current_index = 0
         self.frame_count = 0
@@ -250,18 +240,16 @@ class ChannelMonitorView(QWidget):
             )
 
     def set_sampling_rate(self, rate):
-        """跟随固件上报的采样率更新页头标识与按钮选中态"""
         self.sample_rate = int(rate)
         self.fs_badge.setText(f"{int(rate)} Hz")
         self.set_current_rate(int(rate))
 
     def set_acquisition_control(self, start_cb, stop_cb):
-        """由主窗口注入开始/停止采集回调"""
+        """主窗口把开始/停止采集的回调塞进来。"""
         self._start_callback = start_cb
         self._stop_callback = stop_cb
 
     def set_rate_control(self, callback):
-        """由主窗口注入采样率请求回调"""
         self._rate_callback = callback
 
     def set_rate_control_enabled(self, enabled):

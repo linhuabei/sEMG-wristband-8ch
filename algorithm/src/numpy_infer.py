@@ -1,13 +1,8 @@
 # -*- coding: utf-8 -*-
-"""把训练好的 CNN-Transformer 用纯 NumPy 跑推理（不依赖 torch）。
+"""纯 NumPy 前向，不依赖 torch，给上位机插件用。
 
-为什么要有这个东西：
-  上位机的运行环境（.venv）里只有 numpy/scipy/PyQt5，没有 torch。
-  训练完把权重导出成 .npz，再用这份前向实现跑推理，插件就能直接在上位机里用，
-  也方便以后移植到嵌入式端（每个算子都是卷积/矩阵乘/softmax，好量化）。
-
-  * export_numpy.py 负责把 best.pt -> model_numpy.npz
-  * 这个文件负责 npz -> 前向计算，数值与 PyTorch 版本一致（见 verify_numpy.py）
+权重是 export_numpy.py 从 best.pt 导出的 .npz，数值得和 PyTorch 版本一致。
+每个算子都是卷积/矩阵乘/softmax，以后想搬到嵌入式也方便量化。
 """
 import json
 
@@ -15,7 +10,7 @@ import numpy as np
 
 
 def _erf(x):
-    """math.erf 的向量化版本（gelu 精确版要用）。"""
+    """math.erf 的向量化版本，gelu 精确版要用。"""
     from math import erf
     return np.vectorize(erf, otypes=[np.float64])(x)
 
@@ -40,7 +35,7 @@ def softmax(x, axis=-1):
 
 
 def conv1d_same(x, weight, bias=None, pad=None):
-    """x: (B, C, T)，weight: (O, C, K)，stride=1，padding 默认 K//2（保持长度）。"""
+    """x (B, C, T) 和 weight (O, C, K) 做步长为 1 的 same 卷积。"""
     B, C, T = x.shape
     O, _, K = weight.shape
     if pad is None:
@@ -56,7 +51,7 @@ def conv1d_same(x, weight, bias=None, pad=None):
 
 
 def conv1d_depthwise_same(x, weight, bias=None):
-    """groups=C 的深度卷积。weight: (C, 1, K)。"""
+    """groups=C 的深度卷积，weight 形状 (C, 1, K)。"""
     B, C, T = x.shape
     K = weight.shape[-1]
     pad = K // 2
@@ -76,7 +71,7 @@ def maxpool1d2(x):
 
 
 class NumpyCNNTransformer:
-    """与 model.CNNTransformer 数值等价的前向实现。"""
+    """和 model.CNNTransformer 数值等价的前向实现。"""
 
     def __init__(self, npz_path):
         with np.load(npz_path, allow_pickle=False) as z:
@@ -88,7 +83,6 @@ class NumpyCNNTransformer:
                              if k.startswith("encoder.")})
         self.multi_task = any(k.startswith("head_angles") for k in self.w)
 
-    # ---------- 基础算子 ----------
     def _bn(self, x, p):
         g = self.w[f"{p}.weight"].reshape(1, -1, 1)
         b = self.w[f"{p}.bias"].reshape(1, -1, 1)
@@ -107,17 +101,19 @@ class NumpyCNNTransformer:
         qkv = x @ self.w[f"{p}.in_proj_weight"].T + self.w[f"{p}.in_proj_bias"]
         q, k, v = np.split(qkv, 3, axis=-1)
         dh = D // n_heads
+
         def split(a):
             return a.reshape(B, T, n_heads, dh).transpose(0, 2, 1, 3)
+
         q, k, v = split(q), split(k), split(v)
         scores = q @ k.transpose(0, 1, 3, 2) / np.sqrt(dh)
         attn = softmax(scores, axis=-1)
-        out = attn @ v                                  # (B, H, T, dh)
+        out = attn @ v                      # (B, H, T, dh)
         out = out.transpose(0, 2, 1, 3).reshape(B, T, D)
         return out @ self.w[f"{p}.out_proj.weight"].T + self.w[f"{p}.out_proj.bias"]
 
     def _ffn(self, x, p):
-        h = x.transpose(0, 2, 1)                        # (B, D, T)
+        h = x.transpose(0, 2, 1)            # (B, D, T)
         h = gelu(conv1d_depthwise_same(h, self.w[f"{p}.ffn.depthwise.weight"],
                                        self.w[f"{p}.ffn.depthwise.bias"]))
         h = gelu(conv1d_same(h, self.w[f"{p}.ffn.pointwise1.weight"],
@@ -126,9 +122,8 @@ class NumpyCNNTransformer:
                         self.w[f"{p}.ffn.pointwise2.bias"])
         return h.transpose(0, 2, 1)
 
-    # ---------- 整体前向 ----------
     def features(self, x):
-        """x: (B, C, T) float -> (B, T//4, D)。"""
+        """x: (B, C, T) -> (B, T//4, D)。"""
         x = np.asarray(x, dtype=np.float64)
         if x.ndim == 2:
             x = x[None, ...]
@@ -163,7 +158,7 @@ class NumpyCNNTransformer:
 
 
 def export_weights(state_dict, out_path, extra=None):
-    """torch state_dict -> npz（浮点存 float32，插件里计算会自动升到 float64）。"""
+    """torch state_dict 存成 npz，浮点一律 float32。"""
     payload = {k: v.detach().cpu().numpy().astype(np.float32)
                for k, v in state_dict.items()}
     if extra:

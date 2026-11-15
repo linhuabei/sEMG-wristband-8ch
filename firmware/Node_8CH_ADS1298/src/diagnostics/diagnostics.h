@@ -2,10 +2,10 @@
 
 namespace diag {
 
-// READ 命令里对“特殊引脚”的语义读取：状态灯、IMU 在线、扩展 I2C、MISO。
+// READ 命令读这几个脚时不是看电平，而是看灯/IMU/总线
 int readSpecialPin(int pin);
 
-// 扫描 GP01/GP03 和 GP04/GP05 两条 I2C 总线。
+// 两条 I2C 都扫一遍，GP01/03 和 GP04/05
 void scanI2C();
 
 }  // namespace diag

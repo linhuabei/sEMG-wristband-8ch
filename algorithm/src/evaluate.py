@@ -1,10 +1,5 @@
 # -*- coding: utf-8 -*-
-"""画图 + 汇总指标：训练曲线、混淆矩阵、每位受试者准确率。
-
-用法：
-    python evaluate.py --run ../outputs/ex1_gesture
-    python evaluate.py --run ../outputs/ex1_gesture --per-class-table
-"""
+"""画训练曲线、混淆矩阵、每位受试者的准确率。"""
 import argparse
 import json
 from pathlib import Path
@@ -17,7 +12,7 @@ from utils import setup_matplotlib_chinese
 
 def plot_history(history, out_path, title_prefix=""):
     import matplotlib.pyplot as plt
-    # 支持两种格式：单模型(平铺 epoch 列表) / 逐受试者(每人一段曲线)
+    # history 可能是单人的平铺列表，也可能每人一段
     if history and isinstance(history[0], dict) and "history" in history[0]:
         series = {f"S{h['subject']}": h["history"] for h in history}
     else:
@@ -38,7 +33,7 @@ def plot_history(history, out_path, title_prefix=""):
             y = [h.get(metric, float("nan")) for h in hist]
             ax.plot(x, y, "-", lw=1.0 if multi else 1.8, alpha=0.55 if multi else 1.0,
                     label=name if multi else None)
-        if multi:                        # 不同受试者 epoch 数不同，再画一条平均曲线
+        if multi:                  # 每人跑到的轮数不一样，再补一条平均
             max_ep = max(len(h) for h in series.values())
             xs, ys = [], []
             for e in range(max_ep):
@@ -108,7 +103,7 @@ def plot_per_subject(per_subject, out_path):
 
 
 def plot_angles(run_dir, out_path):
-    """连续输出专用：① 时间跟踪曲线 ② 逐通道 R²/r 柱状图。"""
+    """连续输出专用：时间跟踪曲线 + 逐通道精度柱状图。"""
     import matplotlib.pyplot as plt
     run_dir = Path(run_dir)
     files = sorted(run_dir.glob("subjects/S*_angles.npz"))
@@ -125,9 +120,9 @@ def plot_angles(run_dir, out_path):
     r = [float(np.corrcoef(yt[:, c], yp[:, c])[0, 1]) for c in range(n_ch)]
     labels = [f"#{c + 1 if c < 19 else c + 2}" for c in range(n_ch)]
 
-    # ① 时间跟踪曲线：挑 R² 最好的 4 路
+    # 挑 R² 最好的 4 路看一段跟踪；测试集按 40 Hz 重采样，取 60~90 s
     best = list(np.argsort(r2)[::-1][:4])
-    seg = slice(40 * 60, 40 * 90)          # 测试集 40 Hz 采样，取 60~90 s 一段
+    seg = slice(40 * 60, 40 * 90)
     t = np.arange(len(yt[seg])) / 40.0
     fig, axes = plt.subplots(len(best), 1, figsize=(11, 2.0 * len(best)), sharex=True)
     if len(best) == 1:
@@ -146,7 +141,6 @@ def plot_angles(run_dir, out_path):
     fig.savefig(out_path, dpi=160)
     plt.close(fig)
 
-    # ② 逐通道柱状图
     fig2, ax = plt.subplots(figsize=(11, 3.6))
     x = np.arange(n_ch)
     ax.bar(x - 0.2, r2, width=0.4, label="R²")

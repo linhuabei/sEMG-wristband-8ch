@@ -1,13 +1,8 @@
 # -*- coding: utf-8 -*-
-r"""诊断脚本：比较“离线评估流程”和“上位机在线流程”的差异来自哪里。
+"""诊断用：同一段数据、同一个模型，只换预处理，看准确率差多少。
 
-同一段原始数据、同一个模型，只改预处理方式，看准确率变化：
-  A 插件风格：流式滤波（因果 sosfilt + 直流阻断）+ 最近 6 s 滚动 z-score
-  B 全局 z-score：流式滤波 + 用整段数据的均值方差标准化
-  C 离线风格：零相位 filtfilt + 整段数据 z-score（= 训练/评估时的做法）
-
-用法（torch 环境）：
-    python check_online_pipeline.py --ckpt ../outputs/ex1_persubject_gesture/subjects/S1.pt --subject 1
+A 插件风格（流式滤波 + 最近 6 s 滚动 z-score），B 全段 z-score，
+C 离线风格（零相位 filtfilt + 全段 z-score，也就是训练/评估时的做法）。
 """
 import argparse
 from pathlib import Path
@@ -20,7 +15,6 @@ from model import CNNTransformer
 from ninapro import load_subject
 from preprocess import apply_filters
 from replay_plugin import StreamingSignalProcessor
-from train import cfg_to_dict            # noqa: F401  (保持接口一致)
 
 
 def load_model(ckpt_path):
@@ -54,7 +48,6 @@ def main():
     n = int(args.seconds * fs)
     emg, labels = emg[:n], labels[:n]
 
-    # ---- 流式滤波（上位机做法）----
     sp = StreamingSignalProcessor(fs)
     blocks, block_end = [], []
     for i in range(emg.shape[0]):
@@ -67,7 +60,7 @@ def main():
     nb, bl, ch = blocks.shape
     print(f"流式块 {blocks.shape}，每块 {bl} 点（{bl / fs * 1000:.0f} ms）")
 
-    # 100 ms 窗 = 相邻两块拼起来；窗的标签取窗口末端采样点的标签
+    # 100 ms 窗得拿相邻两块拼，标签取窗口末端那个采样点
     W = cfg.window.length
     wins, win_end = [], []
     for k in range(1, nb):
@@ -81,10 +74,9 @@ def main():
     keep = y >= 0
     print(f"窗口 {wins.shape}")
 
-    # ---- 三种标准化 ----
     hist_blocks = max(2, args.warm_ms // int(bl / fs * 1000))
     variants = {}
-    # A 滚动 6 s（插件做法）
+    # A 滚动 6 s，插件就是这么干的
     xa = np.empty_like(wins)
     for k in range(len(wins)):
         lo = max(0, k + 1 - hist_blocks)
@@ -106,7 +98,6 @@ def main():
         xc[k] = (seg - mu2) / np.where(sd2 < 1e-9, 1.0, sd2)
     variants["C 离线风格(filtfilt)"] = xc
 
-    # ---- 推理 ----
     with torch.no_grad():
         for name, x in variants.items():
             preds = []

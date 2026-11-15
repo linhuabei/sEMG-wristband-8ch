@@ -1,4 +1,4 @@
-// Arduino IDE 入口：打开这个 .ino，src/ 下的模块会自动参与编译。
+// 用 Arduino IDE 打开这个文件就行，src 下的代码会一起编译
 #include "src/app/app.h"
 
 void setup() { app::begin(); }

@@ -48,27 +48,28 @@ void startStream() {
     return;
   }
 
-  const uint16_t peer_mtu = ble::peerMtu();
-  const int payload = (peer_mtu > 3) ? (int)(peer_mtu - 3) : 20;
-  Serial.printf("[EMG] peer MTU=%u payload=%d\n", peer_mtu, payload);
+  // 一包能塞几帧全看协商出来的 MTU，24bit 帧优先
+  const uint16_t mtu = ble::peerMtu();
+  const int payload = (mtu > 3) ? (int)(mtu - 3) : 20;
+  Serial.printf("[EMG] peer MTU=%u payload=%d\n", mtu, payload);
 
   bool bits24;
-  uint8_t frames_per_notify;
+  uint8_t per_pkt;
 
   if (payload >= EMG_24BIT_FRAME) {
     bits24 = true;
     int n = payload / EMG_24BIT_FRAME;
-    frames_per_notify = (uint8_t)(n > EMG_MAX_BATCH ? EMG_MAX_BATCH : n);
+    per_pkt = (uint8_t)(n > EMG_MAX_BATCH ? EMG_MAX_BATCH : n);
   } else if (payload >= EMG_16BIT_FRAME) {
     bits24 = false;
     int n = payload / EMG_16BIT_FRAME;
-    frames_per_notify = (uint8_t)(n > 12 ? 12 : n);
+    per_pkt = (uint8_t)(n > 12 ? 12 : n);
   } else {
     ble::sendText("ERROR: MTU too small for EMG");
     return;
   }
 
-  emg::configure(bits24, frames_per_notify);
+  emg::configure(bits24, per_pkt);
   emg::reset();
 
   String cfg = "EMG_CFG:" + String(ads::sampleRate()) + "," +

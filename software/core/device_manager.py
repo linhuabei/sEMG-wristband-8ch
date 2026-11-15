@@ -1,11 +1,4 @@
-"""
-设备通信管理模块 - BLE版本（仅蓝牙）
-
-数据来源：连接 ESP32 后固件自动开始 ADS1298 流式采集，
-二进制帧在 ESP32Controller 中解析后经 emg_data_received 送达。
-
-（注：早期版本内置过"测试模式"模拟波形，现已删除——数据必须来自真实硬件。）
-"""
+"""设备通信（只走 BLE）：扫描、连接，再把解析好的 EMG 帧转给信号处理。"""
 import asyncio
 import re
 import threading
@@ -25,7 +18,7 @@ _IMU_RE = re.compile(
 
 
 class DeviceManager(QObject):
-    """设备管理器 - 仅BLE"""
+    """设备管理器，只走 BLE。"""
 
     connection_changed = pyqtSignal(bool)
     data_received = pyqtSignal(np.ndarray)
@@ -52,39 +45,30 @@ class DeviceManager(QObject):
         self.loop = None
         self._thread = None
 
-        # 最新 EMG 数据缓冲区（归一化 float32）
+        # 最新一帧，归一化后的 float32
         self._latest_emg_data = None
 
-        # IMU 轮询（20 Hz，够画姿态了；读不到会自动停）
+        # IMU 20Hz 轮询，够画姿态了；读不到会自己停
         self._imu_polling = False
         self._imu_poll_pending = False
         self._imu_timer = QTimer(self)
         self._imu_timer.setInterval(50)
         self._imu_timer.timeout.connect(self._poll_imu)
 
-    # ==================== 扫描 ====================
-
     def scan_devices(self):
-        """扫描 BLE 设备"""
         def scan_task():
             try:
                 loop = asyncio.new_event_loop()
-                ble_devices = loop.run_until_complete(self.esp32.scan_devices())
-                self.devices_found.emit(ble_devices)
+                found = loop.run_until_complete(self.esp32.scan_devices())
+                self.devices_found.emit(found)
                 loop.close()
             except Exception as e:
                 self.error_occurred.emit(f"扫描失败: {e}")
 
         threading.Thread(target=scan_task, daemon=True).start()
 
-    # ==================== 连接 ====================
-
     def connect_device(self, device_info):
-        """连接 BLE 设备，成功后自动开启 ADS1298 流式采集。
-
-        事件循环只建一次并常驻：断线后再点"连接"就是在这个循环里重连，
-        避免反复新建线程/循环（旧循环里的客户端断开会把新连接的状态带偏）。
-        """
+        """连上后自动开始采集。事件循环只建一次，断线重连也在这个循环里跑。"""
         if self.loop is not None and self._thread is not None and self._thread.is_alive():
             asyncio.run_coroutine_threadsafe(
                 self._connect_and_stream(device_info), self.loop
@@ -110,7 +94,7 @@ class DeviceManager(QObject):
                 self.loop = None
 
     async def _connect_and_stream(self, device_info):
-        """连上设备并自动开始采集（首次连接和断线重连都走这里）"""
+        """首次连接和断线重连都走这里。"""
         try:
             success = await self.esp32.connect(device_info['address'])
             if not success:
@@ -119,13 +103,13 @@ class DeviceManager(QObject):
             self.connected = True
             self.connection_type = 'ble'
             self.connection_changed.emit(True)
-            # 自动开启采集（不阻塞界面）
+            # 不等它，界面该动还是动
             asyncio.create_task(self._auto_start_emg())
         except Exception as e:
             self.error_occurred.emit(f"连接失败: {e}")
 
     async def _auto_start_emg(self):
-        """连接后自动开启 ADS1298 采集；老固件不支持时给出提示但不掉线"""
+        """连上就开采集，老固件没这个命令就提示一下，不因此掉线。"""
         try:
             await asyncio.sleep(0.3)
             response = await self.esp32.start_emg()
@@ -135,18 +119,12 @@ class DeviceManager(QObject):
         except Exception as e:
             self.error_occurred.emit(f"自动开启采集失败: {e}")
 
-    # ==================== 真实数据 ====================
-
     def _on_emg_frame(self, raw_frame):
-        """BLE 通知解析出的原始帧 -> 归一化采样点，交给信号处理"""
         data = normalize_raw(raw_frame)
         self._latest_emg_data = data
         self.data_received.emit(data)
 
-    # ==================== IMU ====================
-
     def set_imu_polling(self, enabled):
-        """开关 IMU 周期读取（只在已连接时真正发命令）"""
         self._imu_polling = bool(enabled)
         if self._imu_polling and self.connected:
             self._imu_timer.start()
@@ -161,7 +139,6 @@ class DeviceManager(QObject):
         self.send_esp_command("IMU")
 
     def _on_text_response(self, text):
-        """文本应答统一入口：IMU 行先解析成数据，再决定要不要写命令台"""
         if text.startswith("IMU:"):
             match = _IMU_RE.search(text)
             if match:
@@ -173,17 +150,14 @@ class DeviceManager(QObject):
                 })
             if self._imu_poll_pending:
                 self._imu_poll_pending = False
-                return          # 轮询回来的不往命令台刷，否则日志会被刷爆
+                return          # 轮询回来的别往命令台刷，不然日志全是 IMU
         elif text.startswith("ERROR: IMU"):
             self._imu_poll_pending = False
             self.set_imu_polling(False)
             self.imu_unavailable.emit(text)
         self.esp_response.emit(text)
 
-    # ==================== 断开 ====================
-
     def disconnect_device(self):
-        """停止采集并断开连接"""
         if self.connected and self.loop:
             async def _stop_and_close():
                 try:
@@ -202,10 +176,7 @@ class DeviceManager(QObject):
         self.connected = False
         self.connection_changed.emit(False)
 
-    # ==================== ESP32 命令接口 ====================
-
-    def send_esp_command(self, cmd: str):
-        """发送 ESP32 命令（设备详细页控制台）"""
+    def send_esp_command(self, cmd):
         if self.loop:
             async def _send():
                 try:
@@ -213,27 +184,24 @@ class DeviceManager(QObject):
                     self.esp_response.emit(response)
                 except Exception as e:
                     self.error_occurred.emit(str(e))
-                    # 命令发不出去说明链路已经不在了，顺手把界面状态纠正过来
+                    # 发不出去说明链路已经没了，顺手把界面状态改过来
                     if not self.esp32.is_connected:
                         self._mark_disconnected()
             asyncio.run_coroutine_threadsafe(_send(), self.loop)
         else:
-            self.error_occurred.emit(
-                f"设备未连接，命令未发送: {cmd}"
-            )
+            self.error_occurred.emit(f"设备未连接，命令未发送: {cmd}")
             self._mark_disconnected()
 
     def _mark_disconnected(self):
-        """把"已连接"状态纠正为断开（幂等）"""
         if not self.connected:
             return
         self.connected = False
         self.connection_changed.emit(False)
 
-    def set_pin(self, pin: int, value: int):
+    def set_pin(self, pin, value):
         self.send_esp_command(f"PIN{pin}={value}")
 
-    def read_pin(self, pin: int):
+    def read_pin(self, pin):
         self.send_esp_command(f"READ{pin}")
 
     def read_all_status(self):
@@ -257,7 +225,7 @@ class DeviceManager(QObject):
     def read_imu(self):
         self.send_esp_command("IMU")
 
-    def set_emg_sps(self, sps: int):
+    def set_emg_sps(self, sps):
         self.send_esp_command(f"EMG_SPS={int(sps)}")
 
     def led_on(self):
@@ -266,10 +234,7 @@ class DeviceManager(QObject):
     def led_off(self):
         self.set_pin(8, 0)
 
-    # ==================== 状态 ====================
-
     def _on_ble_state_changed(self, state):
-        """BLE 连接状态变化"""
         if state == ConnectionState.CONNECTED:
             self.connected = True
         elif state in (ConnectionState.DISCONNECTED, ConnectionState.ERROR):

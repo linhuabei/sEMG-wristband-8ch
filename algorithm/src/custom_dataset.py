@@ -1,23 +1,13 @@
 # -*- coding: utf-8 -*-
-r"""自采数据集接入：让 train.py 直接吃你们自己采的数据。
+"""自采数据接入，让 train.py 直接吃自己采的数据。
 
-数据格式（每条记录一个 .npz，或同样字段的 CSV）：
+每条记录一个 .npz（或字段一样的 CSV），需要的字段：
+  emg (T,8)、fs、trial (T,) 第几次重复、label (T,) 动作号 0=休息，
+  连续识别再加 angles (T,K) 和 angle_names (K,)。
 
-| 字段 | 形状 | 说明 |
-| --- | --- | --- |
-| `emg` | (T, 8) float32 | 8 通道肌电原始值（单位随意，程序会标准化） |
-| `fs` | 标量 int | 采样率，例如 2000 |
-| `trial` | (T,) int16 | **第几次重复**（用来划分训练/验证/测试，必须有） |
-| `label` | (T,) int16 | 动作编号，0 = 休息；只做连续识别时可以全填 0 |
-| `angles` | (T, K) float32 | 参考关节角（数据手套/动捕/弯曲传感器），连续识别的监督目标 |
-| `angle_names` | (K,) str | 每路角度的名字，如 "食指MCP" |
+划分沿用 NinaPro 那套 train/val/test_trials；采样率不是 2000 会自动线性插值过去。
 
-约定：
-* 时间轴已经对齐（肌电与参考角度是同一时钟采的）；
-* 划分沿用 NinaPro 那套：`train_trials / val_trials / test_trials`（默认 1,3,4 / 6 / 2,5）；
-* 采样率可以不是 2000 Hz，程序会按 `fs/2000` 自动重采样到模型的 200 点窗口。
-
-自测（不需要真实数据）：
+自测（不用真数据）：
     python custom_dataset.py --self-test
 """
 import argparse
@@ -31,9 +21,8 @@ from dataset import SubjectSignals
 from preprocess import causal_stream_filter, rolling_zscore
 
 
-# ---------------------------------------------------------------- 读写
 def load_recording(path):
-    """读一条记录（.npz 或 .csv），返回 dict。"""
+    """读一条记录，.npz 或 .csv。"""
     path = Path(path)
     if path.suffix.lower() == ".npz":
         with np.load(path, allow_pickle=True) as z:
@@ -45,8 +34,10 @@ def load_recording(path):
             head = next(rdr)
             cols = {name.strip(): i for i, name in enumerate(head)}
             rows = [r for r in rdr if r]
+
         def col(name):
             return np.array([float(r[cols[name]]) for r in rows])
+
         emg_cols = [c for c in head if re.fullmatch(r"ch\d+", c.strip(), re.I)]
         ang_cols = [c for c in head if re.fullmatch(r"ang\d*.*", c.strip(), re.I)]
         d = {"emg": np.stack([col(c) for c in emg_cols], axis=1)}
@@ -72,7 +63,7 @@ def load_recording(path):
 
 
 def list_recordings(cfg):
-    """按 `custom_dir` 里的文件，按受试者号归类：{subject: [路径, ...]}。"""
+    """按文件名里的受试者号归类：{号: [路径, ...]}。"""
     d = Path(cfg.data.custom_dir)
     if not d.is_dir():
         raise FileNotFoundError(f"自采数据目录不存在：{d}")
@@ -89,7 +80,7 @@ def list_recordings(cfg):
 
 
 def write_synthetic(path, fs=2000, seconds=300.0, n_angles=21, seed=0):
-    """造一条假数据，用来验证管线（不是真实数据）。"""
+    """造一条假数据，只为了跑通链路。"""
     rng = np.random.default_rng(seed)
     T = int(fs * seconds)
     trial = np.repeat(np.arange(1, 7), T // 6 + 1)[:T].astype(np.int16)
@@ -103,7 +94,7 @@ def write_synthetic(path, fs=2000, seconds=300.0, n_angles=21, seed=0):
             label[a:b] = m
     emg = rng.normal(0, 1e-5, size=(T, 8))
     drive = (label > 0).astype(float)
-    for c in range(8):                      # 让肌电跟动作有点关系，便于自测出结果
+    for c in range(8):                      # 让肌电跟动作沾点关系，自测才有结果
         emg[:, c] += drive * (c + 1) * 2e-5 * np.sin(2 * np.pi * 60 * np.arange(T) / fs)
     angles = np.stack([0.5 * drive * np.sin(2 * np.pi * (0.2 * k + 0.3) * np.arange(T) / fs)
                        for k in range(n_angles)], axis=1).astype(np.float32)
@@ -113,9 +104,8 @@ def write_synthetic(path, fs=2000, seconds=300.0, n_angles=21, seed=0):
     return path
 
 
-# ---------------------------------------------------------------- 转成管线要的结构
 def prepare_custom(subject, cfg, verbose=False):
-    """读一位受试者的全部记录 -> 与 NinaPro 一致的 SubjectSignals。"""
+    """读一位受试者的全部记录，返回跟 NinaPro 一样的 SubjectSignals。"""
     files = list_recordings(cfg).get(subject, [])
     if not files:
         raise FileNotFoundError(f"自采数据里没有受试者 S{subject}")
@@ -129,7 +119,7 @@ def prepare_custom(subject, cfg, verbose=False):
     if all("angles" in r for r in recs):
         angles = np.concatenate([r["angles"] for r in recs], axis=0).astype(np.float64)
 
-    # 采样率与模型不同就重采样到 2000 Hz（线性插值，够用；要更讲究可用 scipy.signal.resample_poly）
+    # 采样率跟模型不一致就线性插值过去，够用；讲究点可以用 resample_poly
     if fs0 != cfg.pre.fs:
         n_new = int(round(len(emg) * cfg.pre.fs / fs0))
         idx = np.linspace(0, len(emg) - 1, n_new)
@@ -144,7 +134,7 @@ def prepare_custom(subject, cfg, verbose=False):
         if angles is not None:
             angles = angles[i0] * (1 - w) + angles[i1] * w
 
-    # 和 NinaPro 同一条链路：因果滤波 + 因果滚动标准化
+    # 跟 NinaPro 走同一条链路
     emg = causal_stream_filter(emg, cfg.pre.fs, cfg.pre.bandpass, cfg.pre.notch,
                                cfg.pre.notch_q)
     emg = rolling_zscore(emg, int(cfg.pre.norm_window_s * cfg.pre.fs))

@@ -1,46 +1,41 @@
-"""
-Node 浅色主题 - 统一科研浅色风（深色模式已移除）
-
-所有颜色 / 圆角 / 间距集中在此维护；主题只负责配色与排版，不涉及数据来源。
-"""
+"""浅色主题：颜色、字号、圆角、间距都在这一个文件里改。"""
 from PyQt5.QtCore import Qt
 from PyQt5.QtGui import QFont
 from PyQt5.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout
 
 
 class PixelTheme:
-    """浅色主题管理类"""
-
     COLORS = {
-        # 基础表面（暖灰白，页面更安静）
+        # 基础表面，暖灰白，看久了不累
         'background': '#f5f6f8',
         'surface': '#ffffff',
         'card': '#ffffff',
         'hover': '#eef2f6',
         'disabled': '#f0f2f4',
-        # 边框（细、浅，不抢内容）
+        # 边框细一点，别跟内容抢
         'border': '#d4dae1',
         'border_light': '#b9c3ce',
         'border_active': '#1f4e79',
-        # 强调色（学术蓝，去掉霓虹绿）
+        # 强调色用学术蓝，亮绿太扎眼
         'primary': '#1f4e79',
         'primary_soft': '#4a7fb5',
         'secondary': '#2e6da4',
         'accent': '#8a6d1f',
-        # 文本
         'text_primary': '#20242a',
         'text_secondary': '#59636f',
         'text_dim': '#8a94a0',
-        # 状态（克制一点的红绿）
+        # 状态色，红绿都压暗一档
         'success': '#2e7d32',
         'warning': '#9a6700',
         'error': '#b3261e',
     }
-    # 8 通道波形配色（浅底上保持可读）
+
+    # 8 通道波形配色，浅底上要看得清
     TRACE_COLORS = [
         '#1f6fb2', '#c05a1f', '#1a7f5a', '#a63d40',
         '#5f5aa2', '#0e7490', '#7a8c2d', '#5c6b7a',
     ]
+
     FONT_FAMILY = "Microsoft YaHei"
     FONT_SIZE_SMALL = 14
     FONT_SIZE_NORMAL = 16
@@ -54,8 +49,6 @@ class PixelTheme:
         "QFrame#trainPlanCard, QFrame#algoBar, QFrame#infoCard"
     )
 
-    # ==================== 颜色工具 ====================
-
     @classmethod
     def _rgb(cls, color):
         h = color.lstrip('#')
@@ -64,8 +57,6 @@ class PixelTheme:
     @classmethod
     def rgba(cls, color, alpha):
         return f"rgba({cls._rgb(color)},{alpha})"
-
-    # ==================== 页面头 / 徽标 ====================
 
     @staticmethod
     def page_header(title, subtitle=None, badges=None):
@@ -94,7 +85,6 @@ class PixelTheme:
 
     @classmethod
     def badge(cls, text, color=None, dot=True):
-        """朴素文字标签，不再做发光胶囊"""
         c = color or cls.COLORS['text_secondary']
         label = QLabel(text)
         label.setStyleSheet(
@@ -105,8 +95,6 @@ class PixelTheme:
             "font-size:13px;"
         )
         return label
-
-    # ==================== 应用主题 ====================
 
     @classmethod
     def apply(cls, app):
@@ -119,7 +107,7 @@ class PixelTheme:
         card_qss = cls.CARD_NAMES
 
         return f"""
-        /* ================= 基础 ================= */
+        /* 基础 */
         QWidget {{
             background-color: transparent;
             color: {C['text_primary']};
@@ -137,7 +125,7 @@ class PixelTheme:
             padding: 4px 8px;
         }}
 
-        /* ================= 文本 ================= */
+        /* 文本 */
         QLabel {{
             color: {C['text_primary']};
             background: transparent;
@@ -230,7 +218,7 @@ class PixelTheme:
             border: none;
         }}
 
-        /* ================= 按钮 ================= */
+        /* 按钮 */
         QPushButton {{
             background-color: {C['surface']};
             color: {C['text_secondary']};
@@ -434,7 +422,7 @@ class PixelTheme:
             color: #ffffff;
         }}
 
-        /* ================= 卡片 ================= */
+        /* 卡片 */
         {card_qss} {{
             background-color: {C['card']};
             border: 1px solid {C['border']};
@@ -444,7 +432,7 @@ class PixelTheme:
             border-radius: 12px;
         }}
 
-        /* ================= 列表 ================= */
+        /* 列表 */
         QListWidget {{
             background-color: {C['surface']};
             border: 1px solid {C['border']};
@@ -470,7 +458,7 @@ class PixelTheme:
             border-left: 2px solid {C['primary']};
         }}
 
-        /* ================= 输入 / 输出 ================= */
+        /* 输入输出 */
         QLineEdit, QTextEdit {{
             background-color: {C['surface']};
             border: 1px solid {C['border']};
@@ -483,7 +471,7 @@ class PixelTheme:
             border: 1px solid {C['primary']};
         }}
 
-        /* ================= 进度条 ================= */
+        /* 进度条 */
         QProgressBar {{
             background-color: #e8eef5;
             border: 1px solid {C['border']};
@@ -497,7 +485,7 @@ class PixelTheme:
             border-radius: 2px;
         }}
 
-        /* ================= 滚动条 ================= */
+        /* 滚动条 */
         QScrollBar:vertical {{
             background: transparent;
             width: 8px;
@@ -535,7 +523,7 @@ class PixelTheme:
             background: transparent;
         }}
 
-        /* ================= 复选框 ================= */
+        /* 复选框 */
         QCheckBox {{
             color: {C['text_secondary']};
             font-size: {cls.FONT_SIZE_SMALL}px;
@@ -559,7 +547,7 @@ class PixelTheme:
             border-color: {C['primary']};
         }}
 
-        /* ================= 菜单（右键） ================= */
+        /* 右键菜单 */
         QMenu {{
             background-color: {C['surface']};
             color: {C['text_primary']};
@@ -577,7 +565,7 @@ class PixelTheme:
             color: {C['primary']};
         }}
 
-        /* ================= 顶栏文字 ================= */
+        /* 顶栏 */
         QLabel#appTitle {{
             color: #14202d;
             font-size: 18px;
@@ -597,7 +585,7 @@ class PixelTheme:
             font-weight: bold;
         }}
 
-        /* ================= 主窗口骨架 ================= */
+        /* 主窗口骨架 */
         QWidget#header {{
             background-color: {C['surface']};
             border-bottom: 1px solid {C['border']};

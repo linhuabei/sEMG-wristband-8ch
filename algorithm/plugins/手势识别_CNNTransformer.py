@@ -1,17 +1,12 @@
 # -*- coding: utf-8 -*-
-"""上位机算法插件：CNN-Transformer 手势识别（中文命名版）。
+"""CNN-Transformer 手势识别，纯 numpy 插件。
 
-用法：上位机 ->「手势交互」页 ->「导入算法 .py」-> 选本文件。
-依赖只有 numpy（上位机 .venv 里已有），不需要装 PyTorch。
+用法：上位机「手势交互」页 ->「导入算法 .py」-> 选本文件。
+同目录下放 模型权重_手势.npz 和 推理引擎_纯NumPy.py，权重用
+算法/src/export_numpy.py 从 best.pt 导出。
 
-同目录下需要两个配套文件：
-    模型权重_手势.npz        训练好的权重（由 算法/src/export_numpy.py 导出）
-    推理引擎_纯NumPy.py      纯 numpy 前向实现
-
-上位机的接口约定（core/algorithm_loader.py 只认这三个英文名字，不能改）：
-    NAME  —— 显示在界面上的算法名
-    TYPE  —— "gesture" 或 "angles"
-    predict(ctx) —— 每 50 ms 被调用一次，返回 (手势名, 置信度)
+上位机只认 NAME / TYPE / predict，predict 每 50 ms 调一次，
+返回 (手势名, 置信度)。
 """
 import importlib.util
 import math
@@ -23,11 +18,10 @@ import numpy as np
 NAME = "CNN-Transformer 手势识别（中文命名版）"
 TYPE = "gesture"
 
-# ---------------- 可调参数 ----------------
-标准化历史块数 = 600      # 标准化统计量用最近多少个 50 ms 块（600 块 = 30 s），
-                          # 必须和训练脚本 --norm-window 30 一致
-预热块数 = 34             # 前 1.7 s 先不输出（训练时这段没有有效标签）
-平滑系数 = 0.5            # 后验概率的指数平滑（越大越稳，越小越跟手）
+# 可调参数
+标准化历史块数 = 600      # 取最近多少个 50 ms 块（600 块 = 30 s），要和训练脚本 --norm-window 30 对上
+预热块数 = 34             # 前 1.7 s 先不输出，这段训练时没有有效标签
+平滑系数 = 0.5            # 后验概率指数平滑，越大越稳，越小越跟手
 最低置信度 = 0.40         # 低于它就报“无”
 
 # NinaPro 动作号 -> 上位机 6 种手势
@@ -44,9 +38,9 @@ _引擎 = None
 _错误 = ""
 _数据块 = deque(maxlen=标准化历史块数)
 _后验 = None
-最近一次后验 = None          # 供调试/二次开发查看 18 类概率
-_窗口点数 = 200              # 模型输入长度（从权重里读，默认 200 点 = 100 ms）
-_需要块数 = 2                # 需要攒几个 50 ms 块
+最近一次后验 = None          # 调试时看 18 类概率用，平时不用管
+_窗口点数 = 200              # 模型输入长度，实际从权重里读，默认 200 点 = 100 ms
+_需要块数 = 2
 
 
 def _加载模型():
@@ -68,13 +62,13 @@ def _加载模型():
         _窗口点数 = int(_模型.cfg.get("seq_len", 200))
         _需要块数 = max(1, int(math.ceil(_窗口点数 / 100.0)))
         return True
-    except Exception as exc:                       # noqa: BLE001
+    except Exception as exc:
         _错误 = f"加载失败: {exc}"
         return False
 
 
 def reset():
-    """清空缓存（换人/重新开始采集时调用，或重新导入本插件）。"""
+    """换人或者重新采集时清一下缓存。"""
     _数据块.clear()
     global _后验, 最近一次后验
     _后验 = None
@@ -82,7 +76,6 @@ def reset():
 
 
 def _重采样(序列, 目标长度):
-    """把 (T, C) 沿时间轴线性插值到目标长度。"""
     t = 序列.shape[0]
     if t == 目标长度:
         return 序列
@@ -94,7 +87,7 @@ def _重采样(序列, 目标长度):
 
 
 def predict(ctx):
-    """上位机每个特征节拍（默认 50 ms）调用一次。"""
+    """上位机每个特征节拍（默认 50 ms）调一次。"""
     f = ctx.get("features", {}) if isinstance(ctx, dict) else {}
     samples = np.asarray(f.get("samples", []), dtype=np.float64)
     if samples.ndim != 2 or samples.shape[0] < 4:
@@ -107,7 +100,7 @@ def predict(ctx):
     if len(_数据块) < max(预热块数, _需要块数):
         return "无", 0.0
 
-    # 逐通道标准化：统计量取最近 30 s（和训练时一致）
+    # 标准化统计量取最近 30 s，和训练时一样
     hist = np.concatenate(_数据块, axis=0)
     mu = hist.mean(axis=0)
     sd = hist.std(axis=0)
@@ -125,7 +118,7 @@ def predict(ctx):
     _后验 = p if _后验 is None else (平滑系数 * _后验 + (1.0 - 平滑系数) * p)
     最近一次后验 = _后验
 
-    # 两种模型都能用：7 类模型直接取最大；18 类模型先按语义映射到 6 种手势
+    # 7 类模型直接取最大；18 类模型先映射到 6 种手势
     if _后验.size <= 7:
         code = int(np.argmax(_后验))
         conf = float(_后验[code])

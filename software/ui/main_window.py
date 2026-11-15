@@ -1,6 +1,4 @@
-"""
-主窗口 - 顶栏品牌区 + 侧边栏导航版
-"""
+"""主窗口：左边一列导航，右边一块常驻控制栏。"""
 from PyQt5.QtWidgets import (QApplication, QMainWindow, QStackedWidget, QWidget,
                              QVBoxLayout, QHBoxLayout, QPushButton, QLabel,
                              QFrame, QListWidget, QListWidgetItem,
@@ -20,7 +18,7 @@ from core.gesture_classifier import GestureClassifier
 
 
 class AnimatedNavButton(QPushButton):
-    """导航按钮：选中态带左侧高亮条 + 渐隐底色"""
+    """导航按钮，选中时左边一道高亮条加一层渐隐底色。"""
 
     def __init__(self, text, parent=None):
         super().__init__(text, parent)
@@ -65,13 +63,13 @@ class MainWindow(QMainWindow):
         self.setAttribute(Qt.WA_DeleteOnClose)
         self.setWindowTitle("Node 御识 v260920")
 
-        # 跟随屏幕可用区域：小屏自动最大化，大屏用 1500x900 左右
+        # 小屏直接最大化，大屏给个 1500x900 上下
         screen = QApplication.primaryScreen()
         avail = screen.availableGeometry() if screen else None
         if avail is not None:
             win_w = min(1500, int(avail.width() * 0.92))
             win_h = min(900, int(avail.height() * 0.90))
-            # 右边多了一条常驻控制栏；页面本身可滚动，所以最小尺寸可以放小一点
+            # 右边还挂着控制栏，页面本身可滚，最小尺寸能压小一点
             self.setMinimumSize(min(1100, win_w), min(640, win_h))
             self.resize(win_w, win_h)
             self._start_maximized = avail.width() < 1400 or avail.height() < 860
@@ -93,16 +91,14 @@ class MainWindow(QMainWindow):
         self._update_all_pages_enabled(False)
         self._render_connection(False)
 
-    # ==================== UI ====================
-
     def _init_ui(self):
         central_widget = QWidget()
         self.setCentralWidget(central_widget)
 
-        main_layout = QVBoxLayout(central_widget)
-        main_layout.setContentsMargins(0, 0, 0, 0)
-        main_layout.setSpacing(0)
-        main_layout.addWidget(self._build_header())
+        root = QVBoxLayout(central_widget)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+        root.addWidget(self._build_header())
 
         body = QHBoxLayout()
         body.setContentsMargins(0, 0, 0, 0)
@@ -111,61 +107,58 @@ class MainWindow(QMainWindow):
         self.sidebar = QFrame()
         self.sidebar.setObjectName("sidebar")
         self.sidebar.setFixedWidth(264)
-        sidebar_layout = QVBoxLayout(self.sidebar)
-        sidebar_layout.setContentsMargins(0, 0, 0, 0)
-        sidebar_layout.setSpacing(0)
-        self._create_device_panel(sidebar_layout)
+        side = QVBoxLayout(self.sidebar)
+        side.setContentsMargins(0, 0, 0, 0)
+        side.setSpacing(0)
+        self._create_device_panel(side)
 
         sep = QFrame()
         sep.setObjectName("sep")
         sep.setFrameShape(QFrame.HLine)
-        sidebar_layout.addWidget(sep)
-        self._create_nav_menu(sidebar_layout)
-        sidebar_layout.addStretch(1)
+        side.addWidget(sep)
+        self._create_nav_menu(side)
+        side.addStretch(1)
 
         footer = QLabel("Powered by LinHuabei Lab")
         footer.setObjectName("footer")
         footer.setAlignment(Qt.AlignCenter)
-        sidebar_layout.addWidget(footer)
+        side.addWidget(footer)
         body.addWidget(self.sidebar)
 
         self.stacked_widget = QStackedWidget()
         self.stacked_widget.setObjectName("content")
 
         self.monitor_view = ChannelMonitorView(self.signal_processor)
-        self.monitor_view.set_acquisition_control(
-            self._acq_start, self._acq_stop
-        )
+        self.monitor_view.set_acquisition_control(self._acq_start, self._acq_stop)
         self.monitor_view.set_rate_control(self._request_sample_rate)
         self.数据采集 = 数据采集视图()
-        # 用户迁移 = 标定采集 + 实时识别（个人化专用）
+        # 用户迁移 = 标定采集 + 实时识别，个人化那套都在这
         self.用户迁移 = 用户迁移视图(self.gesture_classifier)
         self.gesture_view = self.用户迁移.实时识别        # 保留旧名字，兼容其它引用
         self.training_view = self.用户迁移.标定采集
         self.device_detail_view = DeviceDetailView(self.device_manager)
-        # 常驻右侧「硬件控制」栏：把各页面的操作控件都收到这里
+        # 右侧「硬件控制」栏，各页面的操作控件都收到这里
         self.control_panel = 右侧控制栏()
         self.control_panel.attach(
             self.monitor_view, self.数据采集, self.training_view,
             debug_view=self.device_detail_view,
         )
         self.control_panel.set_connected(False)
-        # 在右侧栏点「开始」时自动跳到对应页面，方便立刻看到波形/提示
+        # 点开始自动翻到对应页，省得再去点一次导航
         self.数据采集.btn_start.clicked.connect(lambda: self.switch_view(1))
         self.training_view.sb.clicked.connect(self._focus_training_page)
 
-        # 页面顺序按工作流程排：连接监视 → 数据采集 → 用户迁移
-        # （设备调试整块并进右侧控制栏的「调试」页，不再单独占一个页面）
+        # 页面按流程排：监视 -> 采集 -> 迁移。设备调试并进右侧栏了，不占页面
         self.stacked_widget.addWidget(self._scrollable(self.monitor_view))
         self.stacked_widget.addWidget(self._scrollable(self.数据采集))
         self.stacked_widget.addWidget(self._scrollable(self.用户迁移))
         body.addWidget(self.stacked_widget)
         body.addWidget(self.control_panel)
-        main_layout.addLayout(body)
+        root.addLayout(body)
 
     @staticmethod
     def _scrollable(widget):
-        """把页面装进滚动区：屏幕小/卡片放不下时可以滚动，内容不会被裁掉"""
+        """外面套一层滚动区，屏幕小也裁不到内容。"""
         area = QScrollArea()
         area.setWidgetResizable(True)
         area.setFrameShape(QFrame.NoFrame)
@@ -184,7 +177,6 @@ class MainWindow(QMainWindow):
 
         h.addStretch()
 
-        # 右侧状态区
         self.conn_pill = QFrame()
         self.conn_pill.setObjectName("connPill")
         pill_layout = QHBoxLayout(self.conn_pill)
@@ -201,13 +193,13 @@ class MainWindow(QMainWindow):
         panel = QFrame()
         panel.setObjectName("devicePanel")
         panel.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
-        panel_layout = QVBoxLayout(panel)
-        panel_layout.setContentsMargins(14, 16, 14, 8)
-        panel_layout.setSpacing(8)
+        pl = QVBoxLayout(panel)
+        pl.setContentsMargins(14, 16, 14, 8)
+        pl.setSpacing(8)
 
-        section_title = QLabel("设备连接")
-        section_title.setObjectName("sectionTitle")
-        panel_layout.addWidget(section_title)
+        title = QLabel("设备连接")
+        title.setObjectName("sectionTitle")
+        pl.addWidget(title)
 
         self.device_list = QListWidget()
         self.device_list.setMaximumHeight(150)
@@ -215,10 +207,10 @@ class MainWindow(QMainWindow):
         item = QListWidgetItem("未连接 · 请先扫描设备")
         item.setFlags(Qt.NoItemFlags)
         self.device_list.addItem(item)
-        panel_layout.addWidget(self.device_list)
+        pl.addWidget(self.device_list)
 
-        btn_row = QHBoxLayout()
-        btn_row.setSpacing(8)
+        row = QHBoxLayout()
+        row.setSpacing(8)
         self.scan_btn = QPushButton("扫描")
         self.scan_btn.setObjectName("scanBtn")
         self.scan_btn.setMinimumHeight(38)
@@ -230,10 +222,10 @@ class MainWindow(QMainWindow):
         self.connect_btn.setMinimumHeight(38)
         self.connect_btn.clicked.connect(self._on_connect_device)
 
-        btn_row.addWidget(self.scan_btn)
-        btn_row.addWidget(self.connect_btn)
-        btn_row.addStretch()
-        panel_layout.addLayout(btn_row)
+        row.addWidget(self.scan_btn)
+        row.addWidget(self.connect_btn)
+        row.addStretch()
+        pl.addLayout(row)
         parent_layout.addWidget(panel)
 
         self.device_list.itemClicked.connect(
@@ -248,20 +240,19 @@ class MainWindow(QMainWindow):
         nav_label.setContentsMargins(14, 8, 0, 8)
         parent_layout.addWidget(nav_label)
 
-        nav_items = [
+        items = [
             ("01  连接与监视", 0),
             ("02  数据采集", 1),
             ("03  用户迁移", 2),
         ]
         self.nav_buttons = []
-        for text, index in nav_items:
+        for text, index in items:
             btn = AnimatedNavButton(text)
             btn.clicked.connect(lambda checked, i=index: self.switch_view(i))
             parent_layout.addWidget(btn)
             self.nav_buttons.append(btn)
 
     def _render_connection(self, connected):
-        """渲染顶栏连接状态胶囊"""
         c = PixelTheme.COLORS
         if connected:
             text = "已连接"
@@ -275,7 +266,7 @@ class MainWindow(QMainWindow):
             f"color:{c['text_primary'] if connected else c['text_dim']};"
             "background:transparent;font-size:14px;font-weight:bold;"
         )
-        # 带选择器，避免边框级联到里面的 LED/文字标签变成“两个框”
+        # 带上选择器，不然边框会级联到里面的文字标签，看着像套了两个框
         self.conn_pill.setStyleSheet(
             "QFrame#connPill {"
             f"background-color:{PixelTheme.rgba(color, 0.10)};"
@@ -284,25 +275,21 @@ class MainWindow(QMainWindow):
             "}"
         )
 
-    # ==================== 页面切换 ====================
-
     def switch_view(self, index, animated=True):
         if self.current_view_index == index:
             return
         self.current_view_index = index
-        # 每次切换都刷新全部按钮，避免没点过的按钮残留默认边框样式
+        # 全刷一遍，没点过的按钮会残留默认边框
         for i, btn in enumerate(self.nav_buttons):
             btn.set_active(i == index)
         self.stacked_widget.setCurrentIndex(index)
 
     def _update_all_pages_enabled(self, enabled):
-        # 设备调试不在这里禁用：它在右侧控制栏常驻，断线后还要看命令台日志
+        # 调试页不禁用，断线之后还得看命令台日志
         self.monitor_view.setEnabled(enabled)
         self.gesture_view.setEnabled(enabled)
         self.training_view.setEnabled(enabled)
         self.数据采集.setEnabled(enabled)
-
-    # ==================== 设备事件 ====================
 
     def _on_scan_clicked(self):
         self.scan_btn.setEnabled(False)
@@ -339,7 +326,7 @@ class MainWindow(QMainWindow):
         self.control_panel.set_connected(
             connected, self._device_name if connected else ""
         )
-        # 连接后按勾选状态启动 IMU 轮询；断开就停掉并清空姿态
+        # 连上按勾选状态开 IMU 轮询，断开就停掉并清姿态
         self.device_manager.set_imu_polling(
             bool(connected and self.control_panel.imu_panel.is_polling_enabled())
         )
@@ -351,8 +338,6 @@ class MainWindow(QMainWindow):
         else:
             self.connect_btn.setText("连接")
             self.connect_btn.setEnabled(True)
-
-    # ==================== 数据 / 信号 ====================
 
     def _connect_signals(self):
         self.device_manager.data_received.connect(self.signal_processor.process_data)
@@ -366,12 +351,12 @@ class MainWindow(QMainWindow):
             self.device_detail_view._on_status_updated
         )
         self.device_manager.emg_config_changed.connect(self._on_emg_config)
-        # 滤波开关（右侧控制栏的复选框直接控制信号处理链路）
+        # 右侧栏的滤波复选框直接管信号处理里的开关
         self.control_panel.chk_bandpass.toggled.connect(
             self.signal_processor.set_bandpass)
         self.control_panel.chk_notch.toggled.connect(
             self.signal_processor.set_notch)
-        # IMU 姿态：固件回的 IMU 行 -> 3D 姿态；勾选框控制 20Hz 轮询
+        # 固件回的 IMU 行直接喂给姿态；勾选框管 20Hz 轮询
         self.device_manager.imu_sample.connect(
             self.control_panel.imu_panel.on_sample)
         self.device_manager.imu_unavailable.connect(
@@ -390,24 +375,24 @@ class MainWindow(QMainWindow):
         self.device_manager.stop_emg()
 
     def _request_sample_rate(self, sps):
-        """监视页点击 1000/2000 Hz：下发 EMG_SPS 命令"""
+        """监视页点了 1000/2000 Hz，给固件发 EMG_SPS。"""
         if not self.device_manager.connected:
             return
         self.device_manager.set_emg_sps(sps)
 
     def _on_emg_config(self, sps, bits, channels):
-        """固件 EMG_CFG 上报：按实际采样率重配滤波与页面标识"""
+        """固件报 EMG_CFG 回来，按实际采样率重配滤波和页面标识。"""
         self.signal_processor.configure_sampling_rate(sps)
         self.monitor_view.set_sampling_rate(sps)
         self.数据采集.set_sampling_rate(sps)
 
     def _focus_training_page(self):
-        """右侧栏点「开始训练」时跳到 用户迁移 → 标定采集，方便看动作提示"""
+        """右侧栏点开始训练时翻到标定采集页，方便看动作提示。"""
         self.switch_view(2)
         self.用户迁移.tabs.setCurrentIndex(0)
 
     def _update_curve_colors(self, palette=None):
-        """按 8 通道调色板重绘监视/训练波形"""
+        """按当前调色板重画监视和训练的波形。"""
         colors = list(palette if palette is not None else PixelTheme.TRACE_COLORS)
         for view in (self.monitor_view, self.training_view):
             if hasattr(view, "apply_trace_colors"):

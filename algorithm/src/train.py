@@ -1,20 +1,8 @@
 # -*- coding: utf-8 -*-
 """训练 CNN-Transformer（NinaPro DB2）。
 
-两种训练模式：
-  per-subject  每人一个模型（NinaPro 论文的标准做法，精度最高）—— 默认
-  pooled       所有人一起训练一个跨受试者通用模型
-
-划分方式（两种模式一样）：
-  第 1/3/4 次重复 → 训练   第 6 次重复 → 验证（早停）   第 2/5 次重复 → 测试
-  注意是按“第几次重复”整段划分，绝不随机切窗口：相邻窗口有重叠，
-  随机划分会让同一段动作同时进训练集和测试集，准确率会被严重高估。
-
-用法（在 算法/src 下，用装了 torch 的 python 跑）：
-    python train.py --mode per-subject --subjects 1-8 --epochs 25
-    python train.py --mode pooled --subjects 1-19 --epochs 20
-    python train.py --mode per-subject --subjects 1-3 --multi-task   # 同时回归关节角
-    python train.py --subjects 1-2 --benchmark 20                    # 只测速
+训练/验证/测试按“第几次重复”整段划分，不随机切窗口。相邻窗口有重叠，
+随机切会把同一段动作同时漏进训练和测试，准确率虚高。
 """
 import argparse
 import time
@@ -52,7 +40,7 @@ def parse_subjects(text):
     return tuple(sorted(set(out)))
 
 
-def build_config(args) -> Config:
+def build_config(args):
     cfg = Config()
     if args.exclude_subjects is not None:
         cfg.data.exclude_subjects = tuple(
@@ -79,9 +67,9 @@ def build_config(args) -> Config:
         cfg.train.angle_loss_weight = 0.0
     elif args.task == "angles":
         cfg.model.multi_task = True
-        cfg.train.gesture_loss_weight = 0.0        # 纯连续回归
+        cfg.train.gesture_loss_weight = 0.0     # 只学角度
         cfg.train.angle_loss_weight = 1.0
-    else:                                          # both
+    else:                                       # both
         cfg.model.multi_task = True
         cfg.train.gesture_loss_weight = 1.0
         cfg.train.angle_loss_weight = args.angle_loss_weight
@@ -99,7 +87,7 @@ def build_config(args) -> Config:
     cfg.train.augment_channel_shuffle = bool(args.channel_shuffle) and not args.no_augment
     cfg.train.class_weight = args.class_weight
     cfg.train.early_stop_patience = args.patience
-    # 模型规模 / 训练窗口密度（用于"加大训练量"的对照实验）
+    # 想加对照组时手动把模型放大
     if args.d_model:
         cfg.model.d_model = args.d_model
         cfg.model.conv2_channels = args.d_model
@@ -117,7 +105,7 @@ def build_config(args) -> Config:
     return cfg
 
 
-def cfg_to_dict(cfg: Config):
+def cfg_to_dict(cfg):
     d = {}
     for name in ("data", "pre", "window", "model", "train"):
         obj = getattr(cfg, name)
@@ -201,11 +189,7 @@ def class_weight_tensor(counts, device):
 
 
 def fit_affine(y_true, y_pred):
-    """逐通道最小二乘仿射校准 y ≈ a·ŷ + b（只用验证集拟合，不碰测试集）。
-
-    连续输出常有的问题：预测的幅度范围偏小（回归到均值）、不同通道偏置不同。
-    用一个仿射映射就能把这类系统性误差修掉，是很划算的一步“个体校准”。
-    """
+    """逐通道仿射校准 y ≈ a*ŷ + b，只用验证集拟合。"""
     y_true = np.asarray(y_true, dtype=np.float64)
     y_pred = np.asarray(y_pred, dtype=np.float64)
     a = np.zeros(y_true.shape[1])
@@ -221,8 +205,8 @@ def fit_affine(y_true, y_pred):
     return a, b
 
 
-def train_one(cfg: Config, subjects, out_dir: Path, tag: str, quiet=False):
-    """在一组受试者上训练一个模型并评估，返回指标字典（含 _y_true/_y_pred）。"""
+def train_one(cfg, subjects, out_dir, tag, quiet=False):
+    """训一个模型并评估，返回指标（带 _y_true/_y_pred 留给上层汇总）。"""
     device = pick_device(cfg.train.device)
     signals = [prepare_subject(s, cfg) for s in subjects]
     train_pos, val_pos, test_pos = build_index(signals, cfg)
@@ -256,8 +240,7 @@ def train_one(cfg: Config, subjects, out_dir: Path, tag: str, quiet=False):
             model, dl_val, device, cfg, None, criterion, collect=True)
         va = classification_metrics(vy, vp, cfg.model.n_classes)
         vang = regression_metrics(vay, vap) if vay is not None else None
-        # 选模型的指标：连续任务看验证集 R²；分类任务在类别加权时看宏平均 F1，
-        # 否则看准确率（准确率会被占一半的“休息”类主导）
+        # 类别加权的时候看宏 F1，不然准确率会被占一半的休息类带偏
         if cfg.train.gesture_loss_weight == 0 and vang is not None:
             score = vang["r2_mean"]
         elif cfg.train.class_weight == "balanced":
@@ -299,7 +282,7 @@ def train_one(cfg: Config, subjects, out_dir: Path, tag: str, quiet=False):
     ckpt = torch.load(best_path, map_location=device, weights_only=False)
     model.load_state_dict(ckpt["state_dict"])
 
-    # 连续输出：用验证集拟合逐通道仿射校准，并记录校准前后的指标
+    # 校准只拿验证集拟合，测试集不参与
     calib, raw_angles = None, None
     if cfg.model.multi_task and cfg.train.angle_loss_weight > 0 and cfg.train.calibrate:
         rv = evaluate(model, dl_val, device, cfg)
@@ -402,7 +385,7 @@ def run_per_subject(cfg, subjects, out_dir):
     accs = np.array([m["accuracy"] for _, m in rows])
     maccs = np.array([m["accuracy_movement_only"] for _, m in rows])
     f1s = np.array([m["macro_f1"] for _, m in rows])
-    # 连续任务按 R² 选“最好的那个受试者”，分类任务按准确率选
+    # 连续任务按 R² 挑最好的那个受试者，分类任务按准确率挑
     if cfg.train.gesture_loss_weight == 0 and "angles" in rows[0][1]:
         best_i = int(np.argmax([m["angles"]["r2_mean"] for _, m in rows]))
     else:
@@ -515,7 +498,7 @@ def main():
         cfg.data.subjects = tuple(subjects)
         print(f"[1/3] 自采数据目录 {Path(cfg.data.custom_dir)}："
               f"{len(subjects)} 位受试者，共 {sum(len(v) for v in recs.values())} 条记录")
-        mx = 0                                  # 类别数按数据里的最大动作号自动确定
+        mx = 0                          # 类别数跟着数据里的最大动作号走
         for files in recs.values():
             for f in files:
                 with np.load(f, allow_pickle=True) as z:

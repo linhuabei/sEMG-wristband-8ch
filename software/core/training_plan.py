@@ -1,13 +1,4 @@
-"""
-测试方案（训练计划）数据层。
-
-一个方案就是一个 JSON：
-  name               方案名
-  duration_seconds   每个动作录几秒
-  gestures           [{name, code, rounds}, ...]  rounds=0 表示不采集
-
-存在上位机目录下的 plans/ 文件夹里。
-"""
+"""测试方案数据层，一个方案就是 plans/ 下面的一个 json。"""
 import json
 import os
 import random
@@ -43,7 +34,7 @@ def total_rounds(plan):
 
 
 def build_queue(plan):
-    """按方案展开成动作队列，随机打乱且尽量不让同一个动作连做两次。"""
+    """把方案展开成动作队列，打乱，同一个动作尽量不连着出现两次。"""
     duration = float(plan.get("duration_seconds", 3.0))
     queue = []
     for g in plan.get("gestures", []):
@@ -55,15 +46,13 @@ def build_queue(plan):
     if len(queue) < 2:
         return queue, duration
 
-    codes = [g["code"] for g in queue]
-    unique = len(set(codes))
+    unique = len(set(g["code"] for g in queue))
+    # 只做几种动作的时候很难完全打散，试 60 次不行就认了
     if unique > 1:
         for _ in range(60):
             random.shuffle(queue)
-            ok = all(
-                queue[i]["code"] != queue[i - 1]["code"]
-                for i in range(1, len(queue))
-            )
+            ok = all(queue[i]["code"] != queue[i - 1]["code"]
+                     for i in range(1, len(queue)))
             if ok:
                 break
     return queue, duration

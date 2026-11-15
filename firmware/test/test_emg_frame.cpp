@@ -28,14 +28,14 @@ uint8_t xor_of(const uint8_t *data, size_t len) {
 int main() {
   emg::setSender(capture);
 
-  // 24bit：单帧 28 字节，seq / XOR 正确
+  // 24bit 单帧 28 字节，先看 seq 和异或对不对
   emg::configure(true, 8);
   emg::reset();
   int32_t channels[8] = {1, 2, 3, 4, 5, 6, 7, 8};
 
   g_length = 0;
   emg::append(channels);
-  assert(g_length == 0);  // 没攒满 8 帧
+  assert(g_length == 0);  // 没攒满 8 帧不会发
   emg::flush();
   assert(g_length == 28);
   assert(g_buffer[0] == 0xAA);
@@ -43,7 +43,7 @@ int main() {
   assert(g_buffer[2] == 0);
   assert(g_buffer[27] == xor_of(g_buffer, 27));
 
-  // 8 帧一批：seq 0..7，一批 224 字节
+  // 攒满 8 帧一起发，224 字节，seq 从 0 走到 7
   g_length = 0;
   emg::reset();
   for (int i = 0; i < 8; i++) emg::append(channels);
@@ -52,7 +52,7 @@ int main() {
   assert(g_buffer[28 + 2] == 1);
   assert(g_buffer[7 * 28 + 2] == 7);
 
-  // 16bit：单帧 20 字节，XOR 正确
+  // 16bit 单帧 20 字节
   emg::configure(false, 8);
   emg::reset();
   g_length = 0;
@@ -64,4 +64,3 @@ int main() {
   std::printf("emg_frame tests passed\n");
   return 0;
 }
-// 这野人AI实在是太好用了

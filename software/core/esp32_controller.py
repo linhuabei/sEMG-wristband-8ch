@@ -1,9 +1,4 @@
-"""
-ESP32-S3 BLE 控制器模块
-
-负责扫描 / 连接 / 文本命令，以及把固件下发的二进制 EMG 流
-(协议见 core/emg_protocol.py) 解析成 8 通道采样帧。
-"""
+"""ESP32-S3 的 BLE 控制器：扫描、连接、发文本命令，还有拆 EMG 二进制帧。"""
 import asyncio
 import logging
 import os
@@ -52,7 +47,7 @@ PIN_CONFIG = {
 
 
 class ESP32Controller(QObject):
-    """ESP32-S3 BLE 控制器"""
+    """ESP32-S3 BLE 控制器。"""
 
     connection_state_changed = pyqtSignal(int)
     response_received = pyqtSignal(str)
@@ -68,26 +63,23 @@ class ESP32Controller(QObject):
         self.notification_queue = asyncio.Queue()
         self._response_event = asyncio.Event()
         self._last_response = ""
-        # 串行化命令：IMU 轮询和界面上的命令会同时发，不排队会拿串应答
+        # IMU 轮询和界面命令会同时发，不排队应答就串了
         self._cmd_lock = asyncio.Lock()
 
-        # EMG 流配置（固件 EMG_CFG 上报后更新）
+        # 固件上报 EMG_CFG 之后再改这几个
         self.emg_sps = 1000
         self.emg_bits = BITS_24
         self.emg_channels = 8
         self._emg_parser = EmgStreamParser(BITS_24)
 
-    # ==================== 扫描 ====================
-
-    async def scan_devices(self) -> list:
-        """扫描 BLE 设备"""
+    async def scan_devices(self):
         devices = self._scan_windows()
         if not devices:
             devices = await self._scan_bleak_fallback()
         return devices
 
-    def _scan_windows(self) -> list:
-        """Windows 原生 BLE 扫描（PowerShell）"""
+    def _scan_windows(self):
+        """Windows 上用 PowerShell 调 WinRT 的广播监听，扫不到再退回 bleak。"""
         ps_script = r"""
 $ErrorActionPreference = 'SilentlyContinue'
 
@@ -114,9 +106,8 @@ $watcher.Stop()
 $results | Sort-Object -Unique | ForEach-Object { Write-Output $_ }
 """
         try:
-            # 打包成 GUI exe 后父进程自己是没有控制台的，这时直接起 powershell
-            # Windows 会给它新建一个控制台窗口（就是每次扫描闪的那下黑框）。
-            # CREATE_NO_WINDOW 明确要求不建窗口；输出已经走管道，不需要控制台。
+            # 打包成 GUI exe 后自己没控制台，起 powershell 会闪一下黑框。
+            # 输出走管道，CREATE_NO_WINDOW 让它干脆别建窗口。
             no_window = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
             result = subprocess.run(
                 ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps_script],
@@ -147,8 +138,7 @@ $results | Sort-Object -Unique | ForEach-Object { Write-Output $_ }
             logger.error(f"Windows扫描失败: {e}")
             return []
 
-    async def _scan_bleak_fallback(self) -> list:
-        """Bleak 回退扫描"""
+    async def _scan_bleak_fallback(self):
         devices = []
         try:
             from bleak import BleakScanner
@@ -164,23 +154,21 @@ $results | Sort-Object -Unique | ForEach-Object { Write-Output $_ }
             logger.error(f"Bleak扫描失败: {e}")
         return devices
 
-    # ==================== 连接 ====================
-
-    async def connect(self, address: str) -> bool:
+    async def connect(self, address):
         try:
             from bleak import BleakClient
             self.state = ConnectionState.CONNECTING
             self.connection_state_changed.emit(self.state)
 
-            # 上一次的客户端（比如刚断开那条链路）先收干净
+            # 上一条链路留下的客户端先收干净
             if self.client is not None:
                 try:
                     await self.client.disconnect()
                 except Exception:
                     pass
 
-            # disconnected_callback：硬件关机 / 走远 / 蓝牙被占用时 bleak 会回调，
-            # 界面才能立刻把状态刷成"未连接"（以前一直是"已连接"，是假状态）
+            # 硬件关机、走远、蓝牙被别的程序占，bleak 都会回调这里；
+            # 以前不接这个回调，界面就一直显示"已连接"
             self.client = BleakClient(
                 address, disconnected_callback=self._on_ble_disconnected
             )
@@ -202,7 +190,6 @@ $results | Sort-Object -Unique | ForEach-Object { Write-Output $_ }
             return False
 
     def _on_ble_disconnected(self, client):
-        """bleak 断开回调：把控制器状态和界面同步成"未连接" """
         if self.state == ConnectionState.DISCONNECTED:
             return
         self.state = ConnectionState.DISCONNECTED
@@ -219,22 +206,16 @@ $results | Sort-Object -Unique | ForEach-Object { Write-Output $_ }
         except Exception:
             pass
 
-    # ==================== 通知分发 ====================
-
     def _notification_handler(self, sender, data):
-        """BLE 通知回调：区分文本响应与二进制 EMG 流"""
         payload = bytes(data)
         if not payload:
             return
 
-        # 二进制 EMG 数据
         if len(payload) >= 2 and payload[:2] == EMG_MAGIC:
-            frames = self._emg_parser.feed(payload)
-            for frame in frames:
+            for frame in self._emg_parser.feed(payload):
                 self.emg_data_received.emit(frame)
             return
 
-        # 文本响应
         text = payload.decode('utf-8', errors='replace').strip()
         cfg = parse_cfg_line(text)
         if cfg:
@@ -247,7 +228,7 @@ $results | Sort-Object -Unique | ForEach-Object { Write-Output $_ }
         self.response_received.emit(text)
         self._response_event.set()
 
-    async def send_command(self, cmd: str, timeout: float = 2.0) -> str:
+    async def send_command(self, cmd, timeout=2.0):
         if not self.client or not self.client.is_connected:
             raise ESP32Error("设备未连接")
         async with self._cmd_lock:
@@ -261,36 +242,34 @@ $results | Sort-Object -Unique | ForEach-Object { Write-Output $_ }
             except asyncio.TimeoutError:
                 raise ESP32Error(f"命令超时: {cmd}")
 
-    # ==================== 文本命令 ====================
-
-    async def set_pin(self, pin: int, value: int) -> str:
+    async def set_pin(self, pin, value):
         return await self.send_command(f"PIN{pin}={value}")
 
-    async def read_pin(self, pin: int) -> int:
+    async def read_pin(self, pin):
         response = await self.send_command(f"READ{pin}")
         return int(response.split('=')[1])
 
-    async def read_all_status(self) -> dict:
+    async def read_all_status(self):
         return self._parse_status(await self.send_command("ALL"))
 
-    async def scan_i2c(self) -> list:
+    async def scan_i2c(self):
         return self._parse_i2c(await self.send_command("I2C_SCAN"))
 
-    async def spi_test(self) -> str:
+    async def spi_test(self):
         return await self.send_command("SPI_TEST")
 
-    async def start_emg(self) -> str:
-        """开启 ADS1298 流式采集；固件先回 EMG_CFG 再持续 notify"""
+    async def start_emg(self):
+        """开 ADS1298 采集，固件先回一行 EMG_CFG 再开始 notify。"""
         return await self.send_command("EMG_START", timeout=3.0)
 
-    async def stop_emg(self) -> str:
+    async def stop_emg(self):
         return await self.send_command("EMG_STOP")
 
-    async def ads_init(self) -> str:
-        """重新初始化 ADS1298（复位寄存器）"""
+    async def ads_init(self):
+        """重新初始化 ADS1298 的寄存器。"""
         return await self.send_command("ADS_INIT", timeout=3.0)
 
-    def _parse_status(self, response: str) -> dict:
+    def _parse_status(self, response):
         status = {}
         if response.startswith("STATUS:"):
             for part in response[7:].split(','):
@@ -299,7 +278,7 @@ $results | Sort-Object -Unique | ForEach-Object { Write-Output $_ }
                     status[k] = int(v)
         return status
 
-    def _parse_i2c(self, response: str) -> list:
+    def _parse_i2c(self, response):
         devices = []
         if response.startswith("I2C_DEVICES:"):
             for addr in response[12:].split(','):
@@ -314,5 +293,5 @@ $results | Sort-Object -Unique | ForEach-Object { Write-Output $_ }
         return await self.set_pin(8, 0)
 
     @property
-    def is_connected(self) -> bool:
+    def is_connected(self):
         return self.state == ConnectionState.CONNECTED

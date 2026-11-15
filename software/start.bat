@@ -4,9 +4,8 @@ chcp 65001 >nul
 cd /d "%~dp0"
 title Node Yushi 8CH sEMG Launcher
 
-rem ===== Node Yushi host launcher (ASCII only + CRLF) =====
-rem Entry file names live inside run.py, never inside this .bat,
-rem so the console code page can never break this script.
+rem Keep this file ASCII + CRLF. Chinese file names live in run.py,
+rem so cmd's code page can't break the launcher.
 
 set "LAUNCH=%~dp0run.py"
 set "VENV_PY=%~dp0.venv\Scripts\python.exe"
@@ -17,7 +16,7 @@ set "PYW="
 if /i "%~1"=="check" goto :check
 if /i "%~1"=="debug" goto :debug
 
-rem ---------------- normal launch (double-click) ----------------
+rem normal launch (double-click)
 if exist "%VENV_PYW%" (
     set "PYW=%VENV_PYW%"
 ) else (

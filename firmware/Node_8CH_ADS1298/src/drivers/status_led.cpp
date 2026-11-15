@@ -59,12 +59,13 @@ void update() {
     period = LED_BR_FAST_MS;
     peak = LED_BR_FAST_PEAK;
   } else {
-    writeDuty(LED_PWM_MAX);  // 上电自检：常亮
+    writeDuty(LED_PWM_MAX);  // Boot 先常亮
     return;
   }
 
   uint32_t half = period / 2;
   uint32_t phase = (millis() - s_phase_start) % period;
+  // 三角波再平方一下，亮灭才像呼吸
   uint32_t tri = (phase < half) ? (phase * 255 / half)
                                 : (255 - (phase - half) * 255 / half);
   uint32_t level = tri * tri / 255;

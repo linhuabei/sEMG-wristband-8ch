@@ -1,17 +1,4 @@
-"""
-数据采集视图
-
-用途：采集**自采数据集**——8 通道表面肌电 + （将来）视觉方案给出的角度信息。
-
-输出目录（exe 同级）：
-    captured_data/capture_20260911_153000/
-        emg.csv       ← timestamp,ch1..ch8（单位与设备一致，采样率写进 meta.json）
-        angles.csv    ← timestamp,角度1..角度N（角度源接入后才生成）
-        meta.json     ← 采样率/通道数/时长/备注/角度源名称
-
-角度源是**预留接口**：将来做视觉角度识别时，实现一个"角度源"子类，
-调用 设置角度源(...) 挂上来即可，本页与保存逻辑都不用改。
-"""
+"""自采数据集：8 通道肌电按时间段存一套 CSV，角度那一路先留接口。"""
 import csv
 import json
 import os
@@ -28,17 +15,15 @@ from core.paths import data_dir as user_data_dir
 from ui.themes.pixel_theme import PixelTheme
 
 
-# ==================== 角度源接口（预留视觉方案）====================
 class 角度源:
-    """角度数据源基类。接视觉方案时继承它并实现 可用() 与 读取()。"""
+    """视觉角度识别接进来时继承它，实现 可用 / 读取 就行。"""
 
     名称 = "未接入"
 
-    def 可用(self) -> bool:
+    def 可用(self):
         return False
 
     def 读取(self):
-        """返回 (时间戳数组, 角度数组) 或 None。将来视觉方案在这里实现。"""
         return None
 
     def 角度名(self):
@@ -50,12 +35,12 @@ class 无角度源(角度源):
 
 
 class 数据采集视图(QWidget):
-    """8 通道肌电（+ 未来角度）采集页。"""
+    """8 通道肌电（外加将来可能有的角度）采集页。"""
 
     def __init__(self):
         super().__init__()
         self.channels = 8
-        self.sampling_rate = 2000        # 由设备上报刷新
+        self.sampling_rate = 2000        # 连上设备后会被刷成真实采样率
         self.角度源 = 无角度源()
 
         self.采集中 = False
@@ -81,7 +66,6 @@ class 数据采集视图(QWidget):
         self.绘图定时器.timeout.connect(self._tick_plot)
         self.绘图定时器.start(50)
 
-    # ---------------- 界面 ----------------
     def _init_ui(self):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(24, 20, 24, 18)
@@ -94,8 +78,8 @@ class 数据采集视图(QWidget):
         )
         layout.addLayout(header)
 
-        # 控制条：开始/停止与保存路径都由主窗口搬进右侧常驻「硬件控制」栏，
-        # 这里只保留控件本体（临时容器，不进页面布局）。
+        # 开始/停止和保存路径都挪到右边常驻的「硬件控制」栏了，
+        # 这里只留控件本身，外面按名字拿去摆。
         bar = QFrame(self)
         bar.setObjectName("demoCard")
         bl = QHBoxLayout(bar)
@@ -118,7 +102,6 @@ class 数据采集视图(QWidget):
         bl.addStretch()
         bl.addWidget(self.来源下拉)
 
-        # 实时曲线
         card = QFrame()
         card.setObjectName("demoCard")
         cl = QVBoxLayout(card)
@@ -134,7 +117,6 @@ class 数据采集视图(QWidget):
         cl.addWidget(self.曲线图)
         layout.addWidget(card)
 
-        # 状态
         self.状态 = QLabel("未开始采集")
         self.状态.setObjectName("statusText")
         self.状态.setWordWrap(True)
@@ -146,25 +128,23 @@ class 数据采集视图(QWidget):
         layout.addWidget(hint)
         layout.addStretch()
 
-    # ---------------- 角度源 ----------------
-    def 设置角度源(self, 源: 角度源):
-        """将来接入视觉角度识别：实现一个角度源子类，这里挂上来即可。"""
+    def 设置角度源(self, 源):
+        """将来做视觉角度识别时，写个角度源子类从这里挂上去。"""
         self.角度源 = 源
         self.来源下拉.clear()
         self.来源下拉.addItem(f"角度源：{源.名称}")
 
-    # ---------------- 数据入口 ----------------
     def set_sampling_rate(self, fs):
         try:
             self.sampling_rate = int(fs)
-        except Exception:                       # noqa: BLE001
+        except Exception:
             pass
         self.buffer_size = max(200, int(self.sampling_rate * 0.4))
         self.数据缓冲 = np.zeros((self.buffer_size, self.channels))
         self.写入位置 = 0
 
     def update_plot(self, filtered_data):
-        """接收上位机滤波后的 8 通道数据（和通道监视页同一份数据）。"""
+        """上位机滤波后的数据也喂一份过来，和通道监视页看的是同一份。"""
         d = np.asarray(filtered_data, dtype=float).reshape(-1)
         if d.size < self.channels:
             return
@@ -175,7 +155,6 @@ class 数据采集视图(QWidget):
             self.样本数 += 1
             self._poll_angles()
 
-    # ---------------- 采集控制 ----------------
     def _start_capture(self):
         ts = datetime.now().strftime("%Y%m%d_%H%M%S")
         self.目录 = os.path.join(user_data_dir("captured_data"), f"capture_{ts}")
@@ -203,7 +182,7 @@ class 数据采集视图(QWidget):
         self.路径.setText(f"保存路径：{self.目录}")
 
     def _poll_angles(self):
-        """如果接入了角度源，按约 20 Hz 把角度写进 angles.csv（视觉方案将来走这里）。"""
+        # 角度大概 20Hz 写一次就够，跟着肌电每个点写太浪费
         if self.角度写入器 is None or self.角度源 is None:
             return
         now = tm.time()
@@ -212,12 +191,12 @@ class 数据采集视图(QWidget):
         self._上次角度轮询 = now
         try:
             got = self.角度源.读取()
-        except Exception:                       # noqa: BLE001
+        except Exception:
             return
         if not got:
             return
-        时间戳, 角度 = got
-        self.角度写入器.writerow([f"{时间戳:.3f}"] + [f"{v:.4f}" for v in np.ravel(角度)])
+        stamp, ang = got
+        self.角度写入器.writerow([f"{stamp:.3f}"] + [f"{v:.4f}" for v in np.ravel(ang)])
 
     def _stop_capture(self):
         if self.采集中:
@@ -248,7 +227,6 @@ class 数据采集视图(QWidget):
         self.btn_start.setEnabled(True)
         self.btn_stop.setEnabled(False)
 
-    # ---------------- 定时刷新 ----------------
     def _tick_ui(self):
         if self.采集中 and self.起始时间:
             t = tm.time() - self.起始时间

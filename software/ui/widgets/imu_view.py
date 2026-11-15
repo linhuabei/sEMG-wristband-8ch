@@ -1,15 +1,4 @@
-"""
-IMU 姿态显示（LSM6DSR）
-
-固件里的 `IMU` 命令每次返回一行：
-    IMU:AX=0.012,AY=-0.003,AZ=0.998,GX=0.12,GY=-0.34,GZ=0.05
-其中加速度单位 g，角速度单位 dps。上位机按 20 Hz 轮询拿这些数据。
-
-姿态解算用 Mahony 互补滤波（加速度计修横滚/俯仰，陀螺仪积分补动态）。
-注意：没有磁力计，航向角（yaw）会缓慢漂移，只有横滚/俯仰是绝对姿态。
-
-3D 显示用 QPainter 手绘线框/实体方块，不依赖 OpenGL（打包体积和兼容性都好）。
-"""
+"""LSM6DSR 姿态显示，Mahony 解算加 QPainter 手绘方块。"""
 import numpy as np
 from PyQt5.QtCore import QPointF, Qt, pyqtSignal
 from PyQt5.QtGui import QBrush, QColor, QFont, QPainter, QPen, QPolygonF
@@ -18,8 +7,6 @@ from PyQt5.QtWidgets import (QCheckBox, QHBoxLayout, QLabel, QPushButton,
 
 from ui.themes.pixel_theme import PixelTheme
 
-
-# ==================== 姿态解算 ====================
 
 def _qmul(a, b):
     w1, x1, y1, z1 = a
@@ -33,7 +20,7 @@ def _qmul(a, b):
 
 
 def quat_to_matrix(q):
-    """四元数 (w,x,y,z) -> 旋转矩阵（体系 -> 世界系）"""
+    """四元数转旋转矩阵。"""
     w, x, y, z = q
     return np.array([
         [1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)],
@@ -43,7 +30,7 @@ def quat_to_matrix(q):
 
 
 class 姿态估计:
-    """Mahony 互补滤波：加速度计 + 陀螺仪 -> 姿态四元数"""
+    """Mahony 互补滤波，输出姿态四元数。"""
 
     def __init__(self, kp=2.0, ki=0.05):
         self.kp = kp
@@ -63,7 +50,7 @@ class 姿态估计:
         return quat_to_matrix(self.q)
 
     def euler(self):
-        """返回 (横滚 roll, 俯仰 pitch, 航向 yaw)，单位度"""
+        """返回 roll、pitch、yaw，单位度。"""
         R = self.matrix()
         roll = np.degrees(np.arctan2(R[2, 1], R[2, 2]))
         pitch = np.degrees(np.arcsin(np.clip(-R[2, 0], -1.0, 1.0)))
@@ -71,7 +58,7 @@ class 姿态估计:
         return float(roll), float(pitch), float(yaw)
 
     def _init_from_accel(self, a):
-        """用静止时的重力方向直接给出初始姿态，避免起步时慢慢收敛"""
+        """静止时直接按重力方向定初始姿态。"""
         z = np.array([0.0, 0.0, 1.0])
         v = np.cross(a, z)
         c = float(np.dot(a, z))
@@ -86,7 +73,7 @@ class 姿态估计:
         self.q = self.q / np.linalg.norm(self.q)
 
     def update(self, ax, ay, az, gx, gy, gz, t):
-        """喂一帧 IMU 数据（g / dps / 秒），返回当前旋转矩阵"""
+        """喂一帧数据，单位 g、dps、秒。"""
         a = np.array([ax, ay, az], dtype=float)
         g = np.radians([gx, gy, gz])
         norm = float(np.linalg.norm(a))
@@ -114,15 +101,13 @@ class 姿态估计:
         return self.matrix()
 
 
-# ==================== 3D 姿态方块 ====================
-
 class 姿态指示器(QWidget):
-    """把小方块按当前姿态转起来（QPainter 手绘，不用 OpenGL）"""
+    """按姿态旋转的小方块。"""
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setMinimumSize(200, 150)
-        self.R = np.eye(3)          # 体系 -> 世界系
+        self.R = np.eye(3)          # 本体系到世界系
         self.R0 = np.eye(3)         # 零位校准参考
 
     def set_rotation(self, R):
@@ -145,10 +130,9 @@ class 姿态指示器(QWidget):
         w, h = self.width(), self.height()
         cx, cy = w / 2.0, h / 2.0
         scale = min(w, h) * 0.30
-        R = self.R0.T @ self.R          # 相对零位的姿态
+        R = self.R0.T @ self.R
 
         def project(points):
-            """世界系坐标 -> 屏幕坐标（X 右、Z 上、Y 为深度）"""
             pts = np.atleast_2d(points)
             world = pts @ R.T
             depth = world[:, 1]
@@ -157,7 +141,6 @@ class 姿态指示器(QWidget):
             sy = cy - world[:, 2] * scale * persp
             return np.stack([sx, sy], axis=1), depth
 
-        # ---- 方块 ----
         hx, hy, hz = 1.0, 0.62, 0.30
         verts = np.array([
             [-hx, -hy, -hz], [hx, -hy, -hz], [hx, hy, -hz], [-hx, hy, -hz],
@@ -190,7 +173,6 @@ class 姿态指示器(QWidget):
             painter.setPen(QPen(QColor(C['border']), 1))
             painter.drawPolygon(poly)
 
-        # ---- 三个坐标轴 ----
         origin, _ = project([[0.0, 0.0, 0.0]])
         axes = [
             (np.array([1.05, 0, 0]), '#b3261e', 'X'),
@@ -215,10 +197,8 @@ class 姿态指示器(QWidget):
         return QPointF(5.0, -5.0)
 
 
-# ==================== 面板（读数 + 开关 + 校准） ====================
-
 class IMU面板(QWidget):
-    """3D 姿态 + 数值 + 轮询开关 + 零位校准"""
+    """3D 姿态、读数、轮询开关和零位校准。"""
 
     poll_toggled = pyqtSignal(bool)
 
@@ -270,13 +250,11 @@ class IMU面板(QWidget):
         self.status_label.setWordWrap(True)
         layout.addWidget(self.status_label)
 
-    # ---- 外部接口 ----
-
     def is_polling_enabled(self):
         return self.chk_poll.isChecked()
 
     def calibrate_zero(self):
-        """把当前姿态记为零位（显示相对角度）"""
+        """把当前姿态记成零位。"""
         self.view.set_zero(self.估计.matrix())
         self.status_label.setText("已记录零位：现在显示的是相对该姿态的角度")
 
@@ -291,7 +269,7 @@ class IMU面板(QWidget):
         self.raw_label.setText("加速度 -- g · 角速度 -- dps")
 
     def on_unavailable(self, message):
-        """固件说 IMU 读不到：停掉轮询并把原因显示出来"""
+        """固件说读不到 IMU 时停轮询，把原因显示出来。"""
         self.chk_poll.setChecked(False)
         self.status_label.setText(message)
 

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""把所有实验的结果汇总成一张表（用于写报告）。"""
+"""把所有实验跑出来的 metrics.json 汇总成一张表。"""
 import argparse
 import json
 from pathlib import Path
@@ -18,7 +18,7 @@ def main():
         try:
             with open(mf, "r", encoding="utf-8") as fh:
                 m = json.load(fh)
-        except Exception:                                   # noqa: BLE001
+        except Exception:
             continue
         if "accuracy" not in m:
             continue

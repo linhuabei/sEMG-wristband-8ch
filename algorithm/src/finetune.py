@@ -1,19 +1,8 @@
 # -*- coding: utf-8 -*-
-r"""用户迁移微调（个人化）：用上位机采的个人数据，把通用模型调成"你自己的模型"。
+"""用户迁移微调：用上位机采的个人数据，把通用模型调成你自己的模型。
 
-流程（对应上位机里的操作）：
-  1. 上位机「交互训练」页按提示做几轮固定动作，存成 CSV（自带时间戳）；
-  2. 参考角度（数据手套/动捕）另存一份 CSV，用 merge_app_csv.py 按时间戳合并；
-  3. 本脚本读入预训练权重（.npz）+ 你的数据，微调 20 轮左右；
-  4. 导出新的 .npz，丢回 plugins 目录，上位机重新导入插件即可用。
-
-为什么要离线做：微调要**反向传播**，需要 PyTorch；上位机的运行环境只有 numpy。
-所以"训练在上位机外面做，推理在上位机里面做"是这套架构的固定分工。
-
-用法：
-    python finetune.py --base ../plugins/模型权重_连续关节角.npz \
-        --data-dir "../outputs/自采格式样例" --subjects 2 \
-        --epochs 20 --lr 2e-4 --out ../outputs/迁移后_连续关节角.npz
+微调要反向传播，得用 PyTorch；上位机里只有 numpy，所以训练在插件外面做，
+推理还在插件里做，导出新的 .npz 丢回 plugins 就行。
 """
 import argparse
 import json
@@ -33,7 +22,7 @@ from utils import (classification_metrics, pick_device, regression_metrics,
 
 
 def cfg_from_npz(npz_path, data_dir, pattern, regex):
-    """从权重文件里读回模型配置，并挂上自采数据。"""
+    """从权重文件里读回模型配置，并把数据源换成自采数据。"""
     with np.load(npz_path, allow_pickle=False) as z:
         raw = z["__config__"]
     meta = json.loads(str(raw))
@@ -105,7 +94,6 @@ def main():
     subjects = [int(x) for x in str(args.subjects).split(",")]
     device = pick_device("cpu")
 
-    # ---- 数据 ----
     import copy
     from dataset import prepare_subject
     sigs = [prepare_subject(s, cfg, verbose=True) for s in subjects]
@@ -113,7 +101,7 @@ def main():
     print(f"  个人数据窗口：训练 {len(tr)} / 验证 {len(va)} / 测试 {len(te)}")
     if len(tr) < 200:
         print("  [警告] 训练窗口太少，建议每人每个动作至少 5 次重复")
-    # 评估数据（默认与训练相同；伪标签实验里换成有真角度的目录）
+    # 伪标签实验里评估目录和训练目录不是同一个
     cfg_eval = copy.deepcopy(cfg)
     if args.eval_data_dir:
         cfg_eval.data.custom_dir = args.eval_data_dir
@@ -150,7 +138,6 @@ def main():
     model.eval()
     before, _ = report("微调前", model)
 
-    # ---- 微调 ----
     print(f"\n[2/4] 开始微调（{args.epochs} 轮，学习率 {args.lr}）")
     if args.freeze_front:
         freeze_front(model)
@@ -181,7 +168,6 @@ def main():
     if best_state:
         model.load_state_dict(best_state)
 
-    # ---- 重新校准 + 评估 ----
     print("\n[3/4] 用这个人的验证集重新拟合仿射校准")
     rv = evaluate(model, dl_va, device, cfg)
     calib = None
@@ -191,7 +177,6 @@ def main():
                  "bias": [round(float(v), 6) for v in b]}
     after, _ = report("微调后", model, calib)
 
-    # ---- 导出 ----
     out_path = Path(args.out) if args.out else Path(
         OUTPUT_DIR) / f"{args.tag}_{base_path.stem.split('_')[-1]}.npz"
     out_path.parent.mkdir(parents=True, exist_ok=True)

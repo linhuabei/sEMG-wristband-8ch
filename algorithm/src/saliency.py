@@ -1,15 +1,5 @@
 # -*- coding: utf-8 -*-
-"""把黑箱拆开看之二：输入显著性（gradient saliency，梯度归因）。
-
-对每个测试窗口，计算"输出"对"输入 8×200 个数值"的偏导数 ∂输出/∂输入，
-取绝对值再对所有窗口平均，得到一张 **8 通道 × 200 个时刻** 的敏感度地图：
-颜色越深 = 模型在判断时越依赖"这一路电极、这几十毫秒"的肌电。
-
-它回答的正是"权重是不是每个时刻一个固定值"这个问题：
-敏感度是随输入变化的，而且高度集中在动作爆发的那一小段时间。
-
-用法：python saliency.py --ckpt ../outputs/ex1_persubject_app6/subjects/S1.pt
-"""
+"""梯度显著性：算输出对输入的偏导，再按窗口平均，得到通道 × 时刻的敏感度地图。"""
 import argparse
 from pathlib import Path
 
@@ -54,7 +44,7 @@ def main():
         xb = torch.from_numpy(X[i:i + args.batch]).to(device).requires_grad_(True)
         out = model(xb)
         if pure_reg and "angles" in out:
-            target = out["angles"].sum(dim=1)              # 回归：对所有关节角求和
+            target = out["angles"].sum(dim=1)              # 回归任务就对所有关节角求和
         else:
             target = out["logits"].gather(
                 1, torch.from_numpy(y[i:i + args.batch]).to(device).unsqueeze(1)).squeeze(1)
@@ -69,7 +59,7 @@ def main():
     order = np.argsort(sal.mean(axis=1))[::-1]
     for c in order:
         print(f"   通道 {c + 1}: {sal[c].mean():.5f}")
-    # 敏感度在时间上有多集中？——前 30 名时刻占了多少比重
+    # 敏感度到底有多集中，看最高的 10% 占了多少
     flat = np.sort(sal.ravel())[::-1]
     print(f"   最高的 10% 的（通道,时刻）组合占了总敏感度的 "
           f"{flat[:int(0.1 * flat.size)].sum() / flat.sum():.1%}")

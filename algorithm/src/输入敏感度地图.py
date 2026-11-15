@@ -1,18 +1,7 @@
 # -*- coding: utf-8 -*-
-r"""输入敏感度地图（正式版）：生成可直接放进论文的图 + 表。
+"""输入敏感度地图（正式版）：出论文能直接用的图，外加两张表。
 
-原理：对测试集每个窗口计算 ∂输出/∂输入（输出对该窗口 8×200 个采样点的偏导），
-取绝对值后对所有窗口求平均，得到"电极通道 × 窗内时刻"的敏感度地图。
-颜色越深表示模型在判断时越依赖该通道、该时刻的肌电幅值。
-
-输出（默认写到 ckpt 所在实验目录）：
-    输入敏感度地图_XXX.png / .pdf / .svg   三面板正式图（300 dpi + 矢量）
-    敏感度_原始矩阵_XXX.csv                8×200 完整矩阵（带表头）
-    敏感度_汇总表_XXX.csv                  10 ms 分箱汇总表（带表头，可直接贴论文）
-
-用法：
-    python 输入敏感度地图.py --ckpt ../outputs/ex1_persubject_app6/subjects/S1.pt
-    python 输入敏感度地图.py --ckpt ../outputs/ex1_persubject_angles/subjects/S3.pt --tag 连续关节角
+每个测试窗口算一遍 ∂输出/∂输入，取绝对值再平均，就得到"通道 × 窗内时刻"的图。
 """
 import argparse
 import csv
@@ -30,7 +19,7 @@ from utils import pick_device, setup_matplotlib_chinese
 
 
 def 计算敏感度(ckpt, subject=None, batch=128):
-    """返回 (敏感度矩阵 (C,W), 元信息 dict)。"""
+    """返回敏感度矩阵 (C, W) 和一份元信息。"""
     ckpt_path = Path(ckpt)
     ck = torch.load(ckpt_path, map_location="cpu", weights_only=False)
     cfg = cfg_from_dict(ck["config"])
@@ -51,7 +40,7 @@ def 计算敏感度(ckpt, subject=None, batch=128):
         xb = torch.from_numpy(X[i:i + batch]).to(device).requires_grad_(True)
         out = model(xb)
         if pure_reg and "angles" in out:
-            target = out["angles"].sum(dim=1)          # 回归任务：21 路角度之和
+            target = out["angles"].sum(dim=1)          # 回归任务拿 21 路角度之和当目标
         else:
             target = out["logits"].gather(
                 1, torch.from_numpy(y[i:i + batch]).to(device).unsqueeze(1)).squeeze(1)
@@ -74,7 +63,7 @@ def 计算敏感度(ckpt, subject=None, batch=128):
 
 
 def 导表(sal, meta, out_dir, tag):
-    """导出两张 CSV：完整矩阵 + 10 ms 分箱汇总表。"""
+    """完整矩阵一张表，10 ms 分箱汇总再一张。"""
     C, W = sal.shape
     ms_per_sample = meta["窗长_ms"] / W
     full = Path(out_dir) / f"敏感度_原始矩阵_{tag}.csv"
@@ -109,7 +98,7 @@ def 导表(sal, meta, out_dir, tag):
 
 
 def 标签集(english: bool):
-    """图内文字：中文版 / 英文版（投稿用）。"""
+    """图里的文字，中文版 / 英文版（投稿用）。"""
     if english:
         return {
             "x": "Relative time within window $t$ / ms",
@@ -140,7 +129,7 @@ def 标签集(english: bool):
 
 
 def 画图(sal, meta, agg, out_dir, tag, english=False, 版式="完整"):
-    """版式：完整 = 热图+通道柱+时间曲线；双面板 = 热图+时间曲线；精简 = 只有热图。"""
+    """完整 = 热图 + 通道柱 + 时间曲线；双面板 = 热图 + 时间曲线；精简 = 只有热图。"""
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -156,7 +145,7 @@ def 画图(sal, meta, agg, out_dir, tag, english=False, 版式="完整"):
     ch_mean = sal.mean(axis=1)
     ch_std = sal.std(axis=1)
 
-    # 紧凑排版（三种版式：完整 / 双面板 / 精简）
+    # 三种版式，尺寸和分格都不一样
     尺寸 = {"完整": (9.6, 4.6), "双面板": (9.2, 3.9), "精简": (8.6, 3.1)}[版式]
     fig = plt.figure(figsize=尺寸, layout="constrained")
     fig.get_layout_engine().set(w_pad=0.012, h_pad=0.012, wspace=0.008, hspace=0.008)
@@ -204,7 +193,7 @@ def 画图(sal, meta, agg, out_dir, tag, english=False, 版式="完整"):
         ax_ch.grid(axis="x", alpha=0.3, linewidth=0.5)
         ax_ch.tick_params(labelsize=7.5)
 
-    # (c) 时间分布（紧贴热图，共享横轴）
+    # (c) 时间分布，横轴跟热图对齐
     if ax_t is not None:
         prof = agg.mean(axis=0)
         bin_ms = meta["窗长_ms"] / agg.shape[1]
@@ -229,7 +218,7 @@ def 画图(sal, meta, agg, out_dir, tag, english=False, 版式="完整"):
     副标题 = T["sub"].format(model=模型名, task=任务, task_en=任务,
                              subj=meta["受试者"], n=meta["样本数"],
                              w=meta["窗长_ms"], fs=meta["采样率_Hz"])
-    # 标题 + 元信息合并成两行（元信息用较短的写法，避免单独占一行空白）
+    # 元信息拼在标题第二行，省得单独占一行空白
     if english:
         元信息 = (f"{模型名} | {任务} | Subject S{meta['受试者']} | "
                   f"$n$ = {meta['样本数']} | {meta['窗长_ms']:.0f} ms @ {meta['采样率_Hz']} Hz")

@@ -1,6 +1,4 @@
-"""
-手势交互界面（支持外部算法导入）
-"""
+"""实时识别页：显示手势和角度，算法可以从外面导入一个 .py。"""
 import os
 import subprocess
 import sys
@@ -17,7 +15,7 @@ from ui.themes.pixel_theme import PixelTheme
 
 
 class GestureInteractionView(QWidget):
-    """手势实时识别展示页"""
+    """手势实时识别展示。"""
 
     DEMO_GESTURES = [
         "握拳", "张开", "捏合", "屈腕",
@@ -40,7 +38,6 @@ class GestureInteractionView(QWidget):
         )
         layout.addLayout(header)
 
-        # ---- 算法工具条 ----
         algo_bar = QFrame()
         algo_bar.setObjectName("algoBar")
         bar = QHBoxLayout(algo_bar)
@@ -70,7 +67,7 @@ class GestureInteractionView(QWidget):
         bar.addWidget(self.migrate_btn)
         layout.addWidget(algo_bar)
 
-        # ---- 当前手势大卡片 ----
+        # 当前手势的大卡片
         gesture_card = QFrame()
         gesture_card.setObjectName("gestureCard")
         gc_layout = QHBoxLayout(gesture_card)
@@ -119,7 +116,7 @@ class GestureInteractionView(QWidget):
         gc_layout.addLayout(info_col, 1)
         layout.addWidget(gesture_card)
 
-        # ---- 角度输出（外部 angles 算法时显示） ----
+        # 角度卡片平时藏着，导入 angles 类算法才露出来
         self.angle_card = QFrame()
         self.angle_card.setObjectName("demoCard")
         angle_l = QVBoxLayout(self.angle_card)
@@ -134,13 +131,11 @@ class GestureInteractionView(QWidget):
         self.angle_card.hide()
         layout.addWidget(self.angle_card)
 
-        # ---- 动作演示网格 ----
         layout.addLayout(self._build_demo_grid(), 2)
 
         self.gesture_classifier.gesture_detected.connect(self.show_gesture)
         self.gesture_classifier.angles_ready.connect(self.show_angles)
 
-    # ---------- 算法导入 ----------
     def _import_algorithm(self):
         path, _ = QFileDialog.getOpenFileName(
             self, "导入算法", "", "Python 算法 (*.py)"
@@ -166,13 +161,12 @@ class GestureInteractionView(QWidget):
         self.angle_card.hide()
         self.angle_text.setText("--")
 
-    # ---------- 个人化迁移（用户迁移） ----------
     def _project_root(self):
-        """上位机 目录的上一级 = 项目根目录（算法/ 就在它下面）。"""
+        # software/ui/views -> software -> 项目根，算法/ 就在下面
         return Path(__file__).resolve().parents[2].parent
 
     def _personalize(self):
-        """选一个 session 目录 → 生成"personalize.bat" → 提示操作步骤。"""
+        """选一个 session 目录，生成 personalize.bat 再告诉用户怎么用。"""
         from core.paths import data_dir as user_data_dir
         start = user_data_dir("training_data")
         folder = QFileDialog.getExistingDirectory(
@@ -210,11 +204,10 @@ class GestureInteractionView(QWidget):
             "1）在「用户迁移 → 标定采集」载入「个人化标定方案」，由新用户按提示完成一轮\n"
             "2）返回本页点击「个人化迁移」，选择刚生成的 session 目录\n"
             "3）在已安装 PyTorch 的计算机上双击生成的「personalize.bat」\n"
-            "   —— 该脚本将依次执行：数据整理 → 伪标签生成 → 模型微调 → 覆盖插件权重\n"
+            "   脚本会依次做：数据整理、伪标签生成、模型微调、覆盖插件权重\n"
             "4）返回本页重新点击「导入算法 .py」，即可使用该用户对应的模型\n\n"
             "（若配备数据手套，可将角度 CSV 放入同一目录以获得更好效果）")
 
-    # ---------- 展示 ----------
     def show_gesture(self, gesture, confidence):
         self.gesture_icon.setText(f"[ {gesture} ]")
         self.gesture_name.setText(gesture)

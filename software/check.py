@@ -1,12 +1,4 @@
-"""
-Node 御识 完整性检查
-
-用法:
-    python check.py
-    (或双击 start.bat 后传入 check 参数)
-
-检查内容: 关键文件 / 源码语法 / 模块导入 / 运行依赖 / 数据目录
-"""
+"""程序完整性检查。"""
 import ast
 import importlib
 import os
@@ -34,7 +26,7 @@ KEY_FILES = [
     (os.path.join("ui", "main_window.py"), "主窗口"),
 ]
 
-# 运行期真正需要的第三方库
+# 运行需要的第三方库
 REQUIRED_DEPS = [
     ("PyQt5", "GUI"),
     ("pyqtgraph", "波形绘图"),
@@ -43,7 +35,6 @@ REQUIRED_DEPS = [
     ("bleak", "BLE 通信"),
 ]
 
-# 可选依赖（当前没有必须安装的可选项）
 OPTIONAL_DEPS = []
 
 SRC_MODULES = [
@@ -81,7 +72,6 @@ def main():
     print("  Node 御识 · 程序完整性检查")
     print("=" * 52)
 
-    # 1. 关键文件
     print("\n[1/6] 关键文件")
     for rel, label in KEY_FILES:
         path = os.path.join(ROOT, rel)
@@ -89,7 +79,6 @@ def main():
         print(f"  [{'OK ' if ok else '缺失'}] {label:<14} {rel}")
         failures += (not ok)
 
-    # 2. 源码语法
     print("\n[2/6] 源码语法")
     py_files = source_files()
     for path in py_files:
@@ -102,7 +91,6 @@ def main():
         else:
             print(f"  [OK ] {os.path.relpath(path, ROOT)}")
 
-    # 3. 模块导入
     print("\n[3/6] 模块导入")
     for name in SRC_MODULES:
         try:
@@ -113,7 +101,6 @@ def main():
         else:
             print(f"  [OK ] {name}")
 
-    # 4. 依赖
     print("\n[4/6] 运行依赖")
     for name, label in REQUIRED_DEPS:
         try:
@@ -131,7 +118,6 @@ def main():
         else:
             print(f"  [OK ] {label:<8} {name}")
 
-    # 5. 数据目录
     print("\n[5/6] 数据目录")
     data_dir = os.path.join(ROOT, "training_data")
     if os.path.isdir(data_dir):
@@ -143,7 +129,6 @@ def main():
     else:
         print("  [提示] training_data 目录不存在(首次训练时自动创建)")
 
-    # 6. EMG 协议往返自检
     print("\n[6/6] EMG 协议自检")
     from core.emg_protocol import self_test
     if self_test():

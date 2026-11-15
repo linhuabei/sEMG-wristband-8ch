@@ -1,13 +1,7 @@
 # -*- coding: utf-8 -*-
-r"""端到端回放测试：把 NinaPro 原始信号按“上位机的方式”喂给算法插件。
+r"""把 NinaPro 原始信号按上位机的方式喂给插件，逐拍对一下输出和真实标签。
 
-它复刻了 上位机/core/signal_processor.py 的流式链路
-（20-450 Hz 带通 → 50 Hz 陷波 → 直流阻断 → 每 50 ms 出一个特征块），
-然后把特征块按顺序丢给 plugins 里的 .py 插件，逐拍比较“插件输出”和“真实标签”。
-
-这样一来，评估的就是**上位机里实际会跑的那条链路**，而不是训练脚本里的离线流程。
-
-用上位机自带的解释器跑（那个环境只有 numpy/scipy/PyQt5，没有 torch）：
+用上位机自带的解释器跑（那个环境只有 numpy/scipy/PyQt5）：
     上位机\.venv\Scripts\python.exe replay_plugin.py --subject 3 --duration 120
 """
 import argparse
@@ -22,7 +16,7 @@ from scipy import signal
 from config import APP_GESTURE_MAP, APP_GESTURE_NAMES, Config, PLUGIN_DIR
 from ninapro import load_subject
 
-# 上位机信号处理器参数（与 core/signal_processor.py 一致）
+# 跟上位机 core/signal_processor.py 对齐
 CHANNELS = 8
 
 
@@ -46,7 +40,7 @@ class StreamingSignalProcessor:
         self.tick = 0
 
     def push(self, sample):
-        """sample: (8,) -> 返回 50 ms 特征块（每 50 ms 一次），否则 None。"""
+        """喂一个 (8,) 采样点，每满 50 ms 吐一块，其它时候返回 None。"""
         x = np.asarray(sample, dtype=np.float64).reshape(1, -1)
         y, self.zi_bp = signal.sosfilt(self.sos_bp, x, axis=0, zi=self.zi_bp)
         y, self.zi_notch = signal.sosfilt(self.sos_notch, y, axis=0, zi=self.zi_notch)
@@ -70,7 +64,7 @@ def load_plugin(path):
 
 
 def true_gesture(label):
-    """NinaPro 动作号 -> 上位机 6 种手势（不在这 6 类里的动作返回 None）。"""
+    """NinaPro 动作号 -> 上位机 6 种手势，对不上就返回 None。"""
     if label == 0:
         return 0
     for code, mov in APP_GESTURE_MAP.items():
@@ -160,7 +154,7 @@ def main():
 
     dbg = [r for r in records if "argmax_label" in r]
     n_cls = len(getattr(plugin, "LAST_POST", []) or [])
-    if dbg and n_cls > 7:      # 只有 NinaPro 全动作模型才有“18 类 argmax”这个参考指标
+    if dbg and n_cls > 7:      # 18 类 argmax 只有 NinaPro 全动作模型才有
         hit18 = sum(1 for r in dbg if r["argmax_label"] == r["true_label"])
         used18 = [r for r in dbg if r["true_label"] > 0]
         hit18m = sum(1 for r in used18 if r["argmax_label"] == r["true_label"])
@@ -173,7 +167,7 @@ def main():
         if r["name"] in APP_GESTURE_NAMES.values():
             pred = [c for c, n in APP_GESTURE_NAMES.items() if n == r["name"]][0]
         else:
-            pred = 0                       # “无/其他”都算作休息
+            pred = 0                       # “无/其他”都算休息
         cm[r["true_code"], pred] += 1
     print("混淆矩阵（行=真实，列=预测，顺序 休息/握拳/张开/OK/拇指/比耶/捏合）：")
     for row in cm:

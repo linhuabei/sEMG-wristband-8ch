@@ -57,20 +57,20 @@ void configure() {
   writeCommand(ADS_CMD_SDATAC);
   delayMicroseconds(10);
 
-  // 0x84 = 2000 SPS，0x85 = 1000 SPS（高分辨率模式）。
+  // 0x84 是 2000SPS，0x85 是 1000SPS，都是高分辨率
   writeRegisterRaw(ADS_REG_CONFIG1,
                    (s_sps >= 2000) ? ADS_CONFIG1_2000SPS : ADS_CONFIG1_1000SPS);
   writeRegisterRaw(ADS_REG_CONFIG2,
                    s_test_signal ? ADS_CONFIG2_TEST : ADS_CONFIG2_NORMAL);
   writeRegisterRaw(ADS_REG_CONFIG3, ADS_CONFIG3_INTREF);
 
-  // CHnSET：bit6:4 增益，bit2:0 输入选择（000=电极，101=内部测试信号）。
+  // CHnSET 低 3 位选输入，000 接电极，101 接内部测试信号
   for (int i = 0; i < EMG_CHANNELS; i++) {
     writeRegisterRaw(ADS_REG_CHNSET + i,
                      (s_gain_index << 4) | (s_test_signal ? 0x05 : 0x00));
   }
 
-  delay(150);  // 内部基准建立时间
+  delay(150);  // 等内部基准稳住
 
   writeCommand(ADS_CMD_RDATAC);
   delayMicroseconds(10);
@@ -93,13 +93,13 @@ uint8_t initAll() {
 
   SPI.begin(SPI_SCLK, SPI_MISO, SPI_MOSI, ADS_CS);
   SPI.setFrequency(1000000);
-  // ADS129x 使用 SPI 模式 1（CPOL=0, CPHA=1）。
+  // ADS129x 只认 SPI mode1
   SPI.setDataMode(SPI_MODE1);
 
   resetPulse();
   configure();
 
-  // RDATAC 模式下 RREG 会被忽略，读寄存器前先 SDATAC。
+  // RDATAC 下 RREG 不响应，读之前先停掉连续读
   writeCommand(ADS_CMD_SDATAC);
   delayMicroseconds(10);
   uint8_t id = readRegisterRaw(ADS_REG_ID);
@@ -130,16 +130,16 @@ bool readChannels(int32_t ch[EMG_CHANNELS]) {
     if (millis() - t0 > 4) return false;
   }
 
-  uint8_t b[27];
+  uint8_t buf[27];
   digitalWrite(ADS_CS, LOW);
-  for (int i = 0; i < 27; i++) b[i] = SPI.transfer(0x00);
+  for (int i = 0; i < 27; i++) buf[i] = SPI.transfer(0x00);
   digitalWrite(ADS_CS, HIGH);
 
   for (int i = 0; i < EMG_CHANNELS; i++) {
-    int32_t v = ((int32_t)b[3 + i * 3] << 16) |
-                ((int32_t)b[4 + i * 3] << 8) |
-                (int32_t)b[5 + i * 3];
-    ch[i] = (v << 8) >> 8;  // 24bit 补码转 int32
+    int32_t v = ((int32_t)buf[3 + i * 3] << 16) |
+                ((int32_t)buf[4 + i * 3] << 8) |
+                (int32_t)buf[5 + i * 3];
+    ch[i] = (v << 8) >> 8;  // 24bit 补码，符号位往后补满
   }
   return true;
 }
@@ -173,7 +173,7 @@ uint8_t gainValue() { return kGainTable[s_gain_index]; }
 void setTestSignal(bool on) {
   if (on) {
     s_gain_backup = s_gain_index;
-    s_gain_index = 6;  // 12x：2 mV 测试信号不放大几乎看不见
+    s_gain_index = 6;  // 12 倍，2mV 的测试信号不放大基本看不见
   } else {
     s_gain_index = s_gain_backup;
   }
@@ -194,6 +194,7 @@ void debugReport(bool streaming) {
   writeCommand(ADS_CMD_RDATAC);
   delayMicroseconds(10);
 
+  // 数 200ms 的 DRDY 下降沿，估一下实际输出速率
   uint32_t t0 = micros();
   uint32_t edges = 0;
   int last = digitalRead(ADS_DRDY);
@@ -225,6 +226,7 @@ void spiBusReport() {
   pinMode(ADS_CS, OUTPUT);
   digitalWrite(ADS_CS, HIGH);
 
+  // MISO 和 DRDY 上下拉各试一次，看线上有没有东西在推
   pinMode(SPI_MISO, INPUT_PULLUP);
   delayMicroseconds(100);
   int miso_pu = digitalRead(SPI_MISO);
@@ -261,12 +263,12 @@ void spiTest() {
   digitalWrite(ADS_CS, HIGH);
 
   digitalWrite(ADS_CS, LOW);
-  uint8_t test_data = 0xAA;
-  uint8_t result = SPI.transfer(test_data);
+  uint8_t tx = 0xAA;
+  uint8_t rx = SPI.transfer(tx);
   digitalWrite(ADS_CS, HIGH);
 
-  ble::sendText("SPI_TEST: TX=0x" + String(test_data, HEX) +
-                " RX=0x" + String(result, HEX));
+  ble::sendText("SPI_TEST: TX=0x" + String(tx, HEX) +
+                " RX=0x" + String(rx, HEX));
 }
 
 }  // namespace ads

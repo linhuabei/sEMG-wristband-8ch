@@ -1,6 +1,4 @@
-"""
-交互训练界面
-"""
+"""标定采集页。"""
 import csv
 import os
 import random
@@ -22,7 +20,7 @@ from ui.themes.pixel_theme import PixelTheme
 
 
 class InteractionTrainingView(QWidget):
-    """带标签的交互式 sEMG 数据采集训练页"""
+    """按提示做动作，边采边给 8 通道数据打标签。"""
 
     GESTURES = [
         ("握拳", "1", 1),
@@ -48,7 +46,7 @@ class InteractionTrainingView(QWidget):
         self._plan_file = ''
         self.collecting = False
         self.collect_time_left = 0
-        # 轮次之间的休息（方案 JSON 里写了 rest_seconds 才启用；旧方案不受影响）
+        # 轮次之间歇一会儿，方案 JSON 里写了 rest_seconds 才启用
         self._resting = False
         self._round_done = False
         self.channels = 8
@@ -58,7 +56,7 @@ class InteractionTrainingView(QWidget):
         self.emg_data_ready = False
         self.csv_file = None
         self.csv_writer = None
-        # 用绝对路径（exe 旁），避免从别处启动时把目录建在奇怪的地方
+        # 用绝对路径，不然从别处启动会把数据目录建到奇怪的地方
         self.data_dir = user_data_dir("training_data")
 
         self.round_timer = QTimer(self)
@@ -78,12 +76,10 @@ class InteractionTrainingView(QWidget):
         if not os.path.exists(self.data_dir):
             os.makedirs(self.data_dir)
 
-    # ==================== UI ====================
-
     def _init_ui(self):
-        ml = QVBoxLayout(self)
-        ml.setContentsMargins(24, 20, 24, 18)
-        ml.setSpacing(14)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(24, 20, 24, 18)
+        lay.setSpacing(14)
 
         badge = PixelTheme.badge("自动打标", PixelTheme.COLORS['secondary'])
         header, _ = PixelTheme.page_header(
@@ -91,12 +87,11 @@ class InteractionTrainingView(QWidget):
             "按提示完成动作，软件自动为 8 通道数据写入标签",
             badges=[badge],
         )
-        ml.addLayout(header)
+        lay.addLayout(header)
 
         body = QHBoxLayout()
         body.setSpacing(16)
 
-        # ---- 左：提示卡 + 波形 ----
         left = QVBoxLayout()
         left.setSpacing(12)
         left.addWidget(self._build_plan_card())
@@ -110,32 +105,31 @@ class InteractionTrainingView(QWidget):
         self.curves = []
         colors = list(PixelTheme.TRACE_COLORS)
         for i in range(self.channels):
-            p = self.pw.addPlot(row=i // 2, col=i % 2)
-            p.showGrid(x=True, y=True, alpha=0.16)
-            p.setYRange(-1.2, 1.2)
-            p.hideButtons()
-            p.setMenuEnabled(False)
-            p.setTitle(f'CH{i + 1}', color='#7d9abc', size='11pt')
+            plot = self.pw.addPlot(row=i // 2, col=i % 2)
+            plot.showGrid(x=True, y=True, alpha=0.16)
+            plot.setYRange(-1.2, 1.2)
+            plot.hideButtons()
+            plot.setMenuEnabled(False)
+            plot.setTitle(f'CH{i + 1}', color='#7d9abc', size='11pt')
 
-            la = p.getAxis('left')
-            la.setPen(pg.mkPen('#d3dde7'))
-            la.setTextPen('#5f7083')
-            la.setWidth(42)
-            la.setStyle(tickLength=-4)
-            la.setTickFont(QFont("Microsoft YaHei", 10))
+            y_axis = plot.getAxis('left')
+            y_axis.setPen(pg.mkPen('#d3dde7'))
+            y_axis.setTextPen('#5f7083')
+            y_axis.setWidth(42)
+            y_axis.setStyle(tickLength=-4)
+            y_axis.setTickFont(QFont("Microsoft YaHei", 10))
 
-            ba = p.getAxis('bottom')
-            ba.setPen(pg.mkPen('#d3dde7'))
-            ba.setTextPen('#5f7083')
-            ba.setStyle(tickLength=-4)
-            ba.setTickFont(QFont("Microsoft YaHei", 10))
+            x_axis = plot.getAxis('bottom')
+            x_axis.setPen(pg.mkPen('#d3dde7'))
+            x_axis.setTextPen('#5f7083')
+            x_axis.setStyle(tickLength=-4)
+            x_axis.setTickFont(QFont("Microsoft YaHei", 10))
 
-            self.plots.append(p)
-            self.curves.append(p.plot(pen=pg.mkPen(color=colors[i], width=1.0)))
+            self.plots.append(plot)
+            self.curves.append(plot.plot(pen=pg.mkPen(color=colors[i], width=1.0)))
         left.addWidget(self.pw, 1)
         body.addLayout(left, 3)
 
-        # ---- 右：状态 / 进度 / 操作 ----
         right = QVBoxLayout()
         right.setSpacing(12)
         right.setContentsMargins(0, 0, 0, 0)
@@ -149,8 +143,7 @@ class InteractionTrainingView(QWidget):
         right.addWidget(self._build_status_card())
         right.addStretch(1)
 
-        # 开始/停止这两个按钮由主窗口搬进右侧常驻「硬件控制」栏，
-        # 这里只创建控件本体（ui/widgets/control_panel.py 负责摆放）。
+        # 开始/停止由主窗口搬进右侧硬件控制栏，这边只建控件
         self.sb = QPushButton("开 始 训 练", self)
         self.sb.setObjectName("trainStartBtn")
         self.sb.setCursor(Qt.PointingHandCursor)
@@ -168,15 +161,14 @@ class InteractionTrainingView(QWidget):
         right.addWidget(tip)
 
         body.addWidget(right_widget, 1)
-        ml.addLayout(body, 1)
+        lay.addLayout(body, 1)
 
     def _build_plan_card(self):
-        """测试方案：选动作、定次数和时长，可保存/载入 JSON"""
         card = QFrame()
         card.setObjectName("trainPlanCard")
-        cl = QVBoxLayout(card)
-        cl.setContentsMargins(18, 12, 18, 12)
-        cl.setSpacing(8)
+        box = QVBoxLayout(card)
+        box.setContentsMargins(18, 12, 18, 12)
+        box.setSpacing(8)
 
         head = QHBoxLayout()
         title = QLabel("测试方案")
@@ -196,7 +188,7 @@ class InteractionTrainingView(QWidget):
         save_btn.clicked.connect(self._save_plan)
         head.addWidget(load_btn)
         head.addWidget(save_btn)
-        cl.addLayout(head)
+        box.addLayout(head)
 
         grid = QGridLayout()
         grid.setHorizontalSpacing(18)
@@ -221,7 +213,7 @@ class InteractionTrainingView(QWidget):
             cell.addStretch()
             grid.addLayout(cell, row, col)
             self._plan_widgets.append((g, chk, spin))
-        cl.addLayout(grid)
+        box.addLayout(grid)
 
         bottom = QHBoxLayout()
         bottom.setSpacing(10)
@@ -239,67 +231,67 @@ class InteractionTrainingView(QWidget):
         bottom.addWidget(self.dur_spin)
         bottom.addStretch()
         bottom.addWidget(self.plan_summary)
-        cl.addLayout(bottom)
+        box.addLayout(bottom)
         self._refresh_plan_summary()
         return card
 
     def _build_prompt_card(self):
-        gc = QFrame()
-        gc.setObjectName("trainGestureCard")
-        gc.setFixedHeight(138)
-        gl = QHBoxLayout(gc)
-        gl.setContentsMargins(24, 14, 24, 14)
-        gl.setSpacing(22)
+        card = QFrame()
+        card.setObjectName("trainGestureCard")
+        card.setFixedHeight(138)
+        row = QHBoxLayout(card)
+        row.setContentsMargins(24, 14, 24, 14)
+        row.setSpacing(22)
 
         self.gd = QLabel("—")
         self.gd.setObjectName("gestureIcon")
         self.gd.setAlignment(Qt.AlignCenter)
         self.gd.setFixedWidth(86)
-        gl.addWidget(self.gd)
+        row.addWidget(self.gd)
 
-        gi = QVBoxLayout()
-        gi.setSpacing(4)
+        info = QVBoxLayout()
+        info.setSpacing(4)
         self.gn = QLabel("准备开始")
         self.gn.setObjectName("gestureName")
         self.ri = QLabel("")
         self.ri.setObjectName("roundCaption")
-        gi.addWidget(self.gn)
-        gi.addWidget(self.ri)
-        gi.addStretch()
-        gl.addLayout(gi)
-        gl.addStretch()
-        return gc
+        info.addWidget(self.gn)
+        info.addWidget(self.ri)
+        info.addStretch()
+        row.addLayout(info)
+        row.addStretch()
+        return card
 
     def _build_round_card(self):
-        rc = QFrame()
-        rc.setObjectName("trainRoundCard")
-        rl = QVBoxLayout(rc)
-        rl.setContentsMargins(18, 14, 18, 14)
-        rl.setSpacing(2)
-        rt = QLabel("训练轮次")
-        rt.setObjectName("roundCaption")
-        rt.setAlignment(Qt.AlignCenter)
+        card = QFrame()
+        card.setObjectName("trainRoundCard")
+        box = QVBoxLayout(card)
+        box.setContentsMargins(18, 14, 18, 14)
+        box.setSpacing(2)
+        cap = QLabel("训练轮次")
+        cap.setObjectName("roundCaption")
+        cap.setAlignment(Qt.AlignCenter)
         self.br = QLabel("0 / 10")
         self.br.setObjectName("roundNumber")
         self.br.setAlignment(Qt.AlignCenter)
-        rl.addWidget(rt)
-        rl.addWidget(self.br)
-        return rc
+        box.addWidget(cap)
+        box.addWidget(self.br)
+        return card
 
     def _build_progress_card(self):
-        pc = QFrame()
-        pc.setObjectName("trainProgressCard")
-        pl = QVBoxLayout(pc)
-        pl.setContentsMargins(18, 14, 18, 14)
-        pl.setSpacing(8)
-        pt = QLabel("本轮剩余")
-        pt.setObjectName("roundCaption")
-        pt.setAlignment(Qt.AlignCenter)
+        card = QFrame()
+        card.setObjectName("trainProgressCard")
+        box = QVBoxLayout(card)
+        box.setContentsMargins(18, 14, 18, 14)
+        box.setSpacing(8)
+        cap = QLabel("本轮剩余")
+        cap.setObjectName("roundCaption")
+        cap.setAlignment(Qt.AlignCenter)
         self.cd = QLabel("3.0 秒")
         self.cd.setObjectName("countdown")
         self.cd.setAlignment(Qt.AlignCenter)
-        pl.addWidget(pt)
-        pl.addWidget(self.cd)
+        box.addWidget(cap)
+        box.addWidget(self.cd)
 
         self.pg = QProgressBar()
         self.pg.setMaximum(self.total_rounds)
@@ -307,40 +299,38 @@ class InteractionTrainingView(QWidget):
         self.pg.setFormat("%v / %m 轮")
         self.pg.setFixedHeight(12)
         self.pg.setObjectName("trainProgress")
-        pl.addWidget(self.pg)
-        return pc
+        box.addWidget(self.pg)
+        return card
 
     def _build_status_card(self):
-        sc = QFrame()
-        sc.setObjectName("trainStatusCard")
-        sl = QVBoxLayout(sc)
-        sl.setContentsMargins(18, 14, 18, 14)
-        sl.setSpacing(6)
-        st_title = QLabel("当前状态")
-        st_title.setObjectName("roundCaption")
+        card = QFrame()
+        card.setObjectName("trainStatusCard")
+        box = QVBoxLayout(card)
+        box.setContentsMargins(18, 14, 18, 14)
+        box.setSpacing(6)
+        cap = QLabel("当前状态")
+        cap.setObjectName("roundCaption")
         self.st = QLabel("点击「开始训练」以启动采集")
         self.st.setObjectName("statusText")
         self.st.setWordWrap(True)
         self.ds = QLabel("")
         self.ds.setObjectName("statusFile")
         self.ds.setWordWrap(True)
-        sl.addWidget(st_title)
-        sl.addWidget(self.st)
-        sl.addWidget(self.ds)
-        sl.addStretch()
-        return sc
-
-    # ==================== 数据 ====================
+        box.addWidget(cap)
+        box.addWidget(self.st)
+        box.addWidget(self.ds)
+        box.addStretch()
+        return card
 
     def update_emg_data(self, data):
-        dc = data.copy()
-        for i in range(min(len(dc), self.channels)):
-            self.data_buffers[i][self.current_index] = dc[i]
+        frame = data.copy()
+        for i in range(min(len(frame), self.channels)):
+            self.data_buffers[i][self.current_index] = frame[i]
         self.current_index = (self.current_index + 1) % self.buffer_size
         self.emg_data_ready = True
         if self.csv_writer:
             row = [f"{tm.time():.3f}", str(self.current_code)]
-            row += [f"{v:.6f}" for v in dc]
+            row += [f"{v:.6f}" for v in frame]
             self.csv_writer.writerow(row)
 
     def _update_plot(self):
@@ -350,8 +340,6 @@ class InteractionTrainingView(QWidget):
                     self.curves[i].setData(
                         np.roll(self.data_buffers[i], -self.current_index)
                     )
-
-    # ==================== CSV ====================
 
     def _open_csv(self):
         ts = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -369,16 +357,14 @@ class InteractionTrainingView(QWidget):
             self.csv_file = None
             self.csv_writer = None
 
-    # ==================== 训练流程 ====================
-
     def _start_training(self):
         self.is_training = True
         self.round = 0
         self.last_code = None
         self._resting = False
         self._round_done = False
-        st = datetime.now().strftime("%Y%m%d_%H%M%S")
-        self.data_dir = os.path.join(user_data_dir("training_data"), f"session_{st}")
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        self.data_dir = os.path.join(user_data_dir("training_data"), f"session_{stamp}")
         self._ensure_data_dir()
         self._open_csv()
 
@@ -424,9 +410,9 @@ class InteractionTrainingView(QWidget):
         if not self.is_training:
             return
         rest_sec = float(self.plan.get("rest_seconds", 0.0) or 0.0)
-        if self._resting:                       # 休息结束 → 接着做下一轮
+        if self._resting:                       # 歇完了，继续下一轮
             self._resting = False
-        elif rest_sec > 0 and self._round_done:  # 一轮刚做完 → 先休息
+        elif rest_sec > 0 and self._round_done:  # 刚做完一轮，先歇
             self._round_done = False
             if self.round >= self.total_rounds or not self._queue:
                 self._stop_training()
@@ -460,10 +446,8 @@ class InteractionTrainingView(QWidget):
         self._round_done = True
 
     def _enter_rest(self, seconds):
-        """轮次之间的休息段：期间写标签 0（休息），用于给模型提供"休息类"样本。
-
-        只有在方案 JSON 里写了 "rest_seconds" 才会走到这里；旧方案行为不变。
-        """
+        # 休息段也写 0 标签，给模型攒点「休息」样本
+        # 只有方案里写了 rest_seconds 才走到这儿，旧方案不受影响
         self._resting = True
         self.collecting = False
         self.current_gesture = "休息"
@@ -474,8 +458,6 @@ class InteractionTrainingView(QWidget):
         self.st.setText("请放松，保持手部不动")
         self.cd.setText(f"{seconds:.1f} 秒")
         self.round_timer.start(int(max(0.5, seconds) * 1000))
-
-    # ==================== 测试方案 ====================
 
     def _sync_plan_from_ui(self):
         gestures = []
@@ -510,8 +492,8 @@ class InteractionTrainingView(QWidget):
         self.plan = plan
         self._plan_file = path
         for g, chk, spin in self._plan_widgets:
-            match = next((pg for pg in plan["gestures"]
-                          if int(pg["code"]) == int(g["code"])), None)
+            match = next((other for other in plan["gestures"]
+                          if int(other["code"]) == int(g["code"])), None)
             rounds = int(match["rounds"]) if match else 0
             chk.setChecked(rounds > 0)
             spin.setValue(rounds)
@@ -550,14 +532,12 @@ class InteractionTrainingView(QWidget):
             self.cd.setText(f"{self.collect_time_left:.1f} 秒")
 
     def clear_data(self):
-        """模式切换时清空显示缓冲"""
         self.current_index = 0
         self.emg_data_ready = False
         for i in range(self.channels):
             self.data_buffers[i][:] = 0.0
 
     def apply_trace_colors(self, colors):
-        """跟随监视页通道配色"""
         palette = list(colors)
         while len(palette) < self.channels:
             palette.extend(palette)
@@ -565,5 +545,5 @@ class InteractionTrainingView(QWidget):
             self.curves[i].setPen(pg.mkPen(color=palette[i], width=1.0))
 
     def on_gesture_detected(self, gesture, confidence):
-        """预留：后续接入实时模型后，可在训练中做一致性校验"""
+        """留着以后接实时模型做一致性校验，现在什么都不做。"""
         pass

@@ -58,7 +58,7 @@ void handleRead(const String &cmd) {
     ble::sendText("READ" + String(pin) + "=" + String(diag::readSpecialPin(pin)));
   } else if (pin == ADS_RESET || pin == ADS_CS || pin == ADS_START ||
              pin == ADS_PWDN) {
-    // 固件自己在驱动的 ADS 控制线，直接读，不改输入模式。
+    // 这几根是驱动自己在控，别改模式，直接读
     ble::sendText("READ" + String(pin) + "=" + String(digitalRead(pin)));
   } else {
     pinMode(pin, INPUT_PULLUP);
@@ -67,20 +67,20 @@ void handleRead(const String &cmd) {
 }
 
 void handleAll() {
-  String response = "STATUS:";
-  response += "LED=" + String(led::logicalState()) + ",";
-  response += "LEDMODE=" + String((int)led::mode()) + ",";
-  response += "DRDY=" + String(digitalRead(ADS_DRDY)) + ",";
-  response += "RESET=" + String(digitalRead(ADS_RESET)) + ",";
-  response += "START=" + String(digitalRead(ADS_START)) + ",";
-  response += "PWDN=" + String(digitalRead(ADS_PWDN)) + ",";
-  response += "EMG=" + String(app::isStreaming() ? 1 : 0) + ",";
-  response += "TEST=" + String(ads::testSignal() ? 1 : 0) + ",";
-  response += "GAIN=" + String((int)ads::gainValue()) + ",";
-  response += "FRAMES=" + String(emg::frameCount()) + ",";
-  response += "TXPKT=" + String(emg::packetCount()) + ",";
-  response += "TXFAIL=" + String(emg::failCount());
-  ble::sendText(response);
+  String r = "STATUS:";
+  r += "LED=" + String(led::logicalState()) + ",";
+  r += "LEDMODE=" + String((int)led::mode()) + ",";
+  r += "DRDY=" + String(digitalRead(ADS_DRDY)) + ",";
+  r += "RESET=" + String(digitalRead(ADS_RESET)) + ",";
+  r += "START=" + String(digitalRead(ADS_START)) + ",";
+  r += "PWDN=" + String(digitalRead(ADS_PWDN)) + ",";
+  r += "EMG=" + String(app::isStreaming() ? 1 : 0) + ",";
+  r += "TEST=" + String(ads::testSignal() ? 1 : 0) + ",";
+  r += "GAIN=" + String((int)ads::gainValue()) + ",";
+  r += "FRAMES=" + String(emg::frameCount()) + ",";
+  r += "TXPKT=" + String(emg::packetCount()) + ",";
+  r += "TXFAIL=" + String(emg::failCount());
+  ble::sendText(r);
 }
 
 void handleImu() {
@@ -141,7 +141,7 @@ void handle(const String &input) {
   String cmd = input;
   cmd.trim();
 
-  // 允许 ADS INIT 这种手滑空格；PIN/READ 后面是数字，不动。
+  // 手滑打成 ADS INIT 这种空格也认，PIN/READ 后面跟的是数字，别动
   if (!cmd.startsWith("PIN") && !cmd.startsWith("READ") &&
       cmd.indexOf(' ') >= 0) {
     cmd.replace(' ', '_');

@@ -1,17 +1,10 @@
 # -*- coding: utf-8 -*-
-r"""检验「跨人运动学是否相似」，并顺便导出"动作模板库"（供伪标签用）。
+r"""看看不同人做同一个动作时，关节角轨迹到底像不像；顺便导出动作模板库给伪标签用。
 
-核心假设：同一个人做某个动作（比如握拳）时，关节角的**变化轨迹**在人与人之间是相似的；
-个体差异主要体现在"肌电→角度"的映射上（电极位置、肌肉构型、阻抗）。
+思路：从 Cyberglove 里把每个动作的每次重复裁出来，掐掉首尾过渡段，时间归一化到
+固定长度，然后比三类相似度：同一人不同重复（上限）、不同人同一动作、不同动作（下限）。
 
-做法：从 NinaPro 的 Cyberglove 角度里，把每个动作的每一次重复裁出来
-（去掉过渡段），时间归一化到固定长度，然后比较三类相似度：
-  * 同一个人不同重复（组内上限）
-  * 不同人做同一个动作（跨人）
-  * 不同动作（对照下限）
-
-用法：
-    python shared_kinematics.py --subjects 1-8                 # 出统计报告
+    python shared_kinematics.py --subjects 1-8
     python shared_kinematics.py --subjects 1,4,5,6 --save-template ../outputs/运动学模板.npz
 """
 import argparse
@@ -22,18 +15,18 @@ import numpy as np
 from config import Config
 from ninapro import load_subject
 
-T0 = 100            # 时间归一化后的长度
-TRIM = 0.2          # 每段首尾各裁掉 20%（避开过渡动作）
+T0 = 100            # 归一化后的点数
+TRIM = 0.2          # 首尾各裁 20%，避开过渡动作
 
 
 def action_segments(mask):
-    """把布尔数组切成连续段 [(起, 止), ...]。"""
+    """布尔数组切成连续段 [(起, 止), ...]。"""
     idx = np.flatnonzero(np.diff(np.r_[0, mask.view(np.int8), 0]))
     return list(zip(idx[::2], idx[1::2]))
 
 
 def resample_time(x, n=T0):
-    """(T, C) 沿时间线性重采样到 n 点。"""
+    """沿时间线性插值到 n 点。"""
     if len(x) < 8:
         return None
     t = np.linspace(0, len(x) - 1, n)
@@ -44,7 +37,7 @@ def resample_time(x, n=T0):
 
 
 def collect(subjects, cfg):
-    """返回 (轨迹字典, 保持姿态字典)。保持姿态 = 动作中段稳定时那 21 路角度。"""
+    """返回 (轨迹字典, 保持姿态字典)。保持姿态取动作中段稳定那 21 路角度。"""
     out = {}
     holds = {}
     for s in subjects:
@@ -71,7 +64,7 @@ def collect(subjects, cfg):
 
 
 def corr(a, b, per_channel_norm=True):
-    """两条轨迹 (C,T) 的平均逐通道相关系数。"""
+    """两条 (C,T) 轨迹逐通道算相关再平均。"""
     if per_channel_norm:
         a = (a - a.mean(1, keepdims=True)) / np.maximum(a.std(1, keepdims=True), 1e-9)
         b = (b - b.mean(1, keepdims=True)) / np.maximum(b.std(1, keepdims=True), 1e-9)
@@ -102,7 +95,6 @@ def main():
     print(f"受试者 {subs}，共 {len(data)} 组（人×动作），每组平均 "
           f"{np.mean([len(v) for v in data.values()]):.1f} 次重复\n")
 
-    # ---- 三类相似度 ----
     within, cross, cross_action = [], [], []
     for key, trajs in data.items():
         for i in range(len(trajs)):
@@ -122,7 +114,6 @@ def main():
     print(f"  不同动作（对照下限）          : {np.nanmean(cross_action):.3f} ± "
           f"{np.nanstd(cross_action):.3f}  (n={len(cross_action)})")
 
-    # ---- 静态姿态（"起止手势"）跨人一致性 ----
     print("\n【关键】动作稳定段的“姿态”跨人一致性：")
     pose_r, amp_cv = [], []
     for m in range(1, 18):
@@ -133,7 +124,7 @@ def main():
                 u, v = vecs[k1], vecs[k2]
                 if u.std() > 1e-9 and v.std() > 1e-9:
                     pose_r.append(np.corrcoef(u, v)[0, 1])
-        # 幅度（同一姿态在不同人身上的绝对值差多少）
+        # 同一个姿态在不同人身上的绝对幅度差多少
         if len(ks) > 2:
             M = np.array([vecs[k] for k in ks])
             amp_cv.append(np.mean(M.std(axis=0) / np.maximum(np.abs(M.mean(axis=0)), 1e-9)))
@@ -142,7 +133,6 @@ def main():
     print(f"  同姿态的绝对幅度，跨人变异系数 : {np.nanmean(amp_cv):.3f}"
           f"（0.2 ≈ 不同人之间幅度差 20%）")
 
-    # 逐动作看哪些动作最"通用"
     print("\n逐动作的跨人一致性（高 = 这个动作大家做得像）：")
     rows = []
     for m in range(1, 18):
@@ -157,14 +147,14 @@ def main():
         print(f"   动作 {m:2d}: 跨人相关 {v:.3f}  (n={n})")
 
     if args.save_template:
-        # 模板 = 所有供体在同一动作上的平均轨迹（原始手套单位），以及全局标准化参数
+        # 模板 = 所有供体在同一动作上的平均轨迹，外加全局标准化参数
         tmpl, rest = {}, []
         for m in range(1, 18):
             stack = [t for k, ts in data.items() if k[1] == m for t in ts]
             if stack:
                 tmpl[m] = np.mean(stack, axis=0)          # (21, T0)
         all_glove = np.concatenate([t for ts in data.values() for t in ts], axis=1)
-        # 静息姿态：供体在休息段的手套读数（伪标签里休息段要填这个）
+        # 静息姿态：伪标签里休息段要填这个
         rest_vecs = []
         for s in subs:
             d = load_subject(s, cfg.data.exercise, cfg.data)

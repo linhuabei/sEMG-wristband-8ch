@@ -2,17 +2,13 @@
 
 #include <stdint.h>
 
-// ---------------------------------------------------------------------------
 // BLE
-// ---------------------------------------------------------------------------
 #define SERVICE_UUID        "4fafc201-1fb5-459e-8fcc-c5c9c331914b"
 #define CHARACTERISTIC_UUID "beb5483e-36e1-4688-b7f5-ea07361b26a8"
 #define DEVICE_NAME         "Node_1_by_hzx"
 #define BLE_LOCAL_MTU       247
 
-// ---------------------------------------------------------------------------
-// 引脚（新板丝印 GPxx = GPIOxx）
-// ---------------------------------------------------------------------------
+// 新板丝印上 GPxx 就是 GPIOxx
 #define IMU_SDA    1
 #define SPI_MISO   2
 #define IMU_SCL    3
@@ -27,13 +23,11 @@
 #define ADS_START  12
 #define ADS_PWDN   13
 
-// 旧名字保留，兼容旧笔记
+// 旧笔记上写的是 OLED_SCL/SDA，留着别删
 #define OLED_SCL   I2C2_SCL
 #define OLED_SDA   I2C2_SDA
 
-// ---------------------------------------------------------------------------
-// ADS1298 命令 / 寄存器
-// ---------------------------------------------------------------------------
+// ADS1298 命令和寄存器
 #define ADS_CMD_START   0x08
 #define ADS_CMD_STOP    0x0A
 #define ADS_CMD_RDATAC  0x10
@@ -53,9 +47,7 @@
 #define ADS_CONFIG2_TEST    0x55
 #define ADS_CONFIG3_INTREF  0xC0
 
-// ---------------------------------------------------------------------------
 // LSM6DSR
-// ---------------------------------------------------------------------------
 #define LSM_ADDR_A     0x6A
 #define LSM_ADDR_B     0x6B
 #define LSM_WHO_AM_I   0x0F
@@ -65,18 +57,14 @@
 #define LSM_OUTX_L_G   0x22
 #define LSM_OUTX_L_XL  0x28
 
-// ---------------------------------------------------------------------------
-// EMG 采样 / 帧格式
-// ---------------------------------------------------------------------------
+// EMG 采样和帧格式
 #define EMG_SPS_HZ       2000
 #define EMG_CHANNELS     8
-#define EMG_24BIT_FRAME  28   // 2 头 + 1 seq + 8*3 + 1 xor
+#define EMG_24BIT_FRAME  28   // 2 字节头 + seq + 8*3 + 校验
 #define EMG_16BIT_FRAME  20
 #define EMG_MAX_BATCH    8
 
-// ---------------------------------------------------------------------------
-// 状态灯（GP08，LEDC PWM）
-// ---------------------------------------------------------------------------
+// 状态灯 GP08，走 LEDC PWM
 #define LED_PWM_FREQ   5000
 #define LED_PWM_BITS   10
 #define LED_PWM_MAX    ((1 << LED_PWM_BITS) - 1)

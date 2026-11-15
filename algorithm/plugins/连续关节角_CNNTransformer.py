@@ -1,17 +1,12 @@
 # -*- coding: utf-8 -*-
-"""上位机算法插件：CNN-Transformer 连续关节角输出（中文命名版）。
+"""CNN-Transformer 连续关节角插件，纯 numpy。
 
-用法：上位机 ->「手势交互」页 ->「导入算法 .py」-> 选本文件。
-界面上会每 50 ms 刷新一次各关节角度（连续输出，不是离散手势）。
+用法：上位机「手势交互」页 ->「导入算法 .py」-> 选本文件，
+界面每 50 ms 刷新一次角度。同目录下放 模型权重_连续关节角.npz
+和 推理引擎_纯NumPy.py。
 
-同目录下需要：
-    模型权重_连续关节角.npz    多任务/回归模型的权重
-    推理引擎_纯NumPy.py        纯 numpy 前向实现
-
-说明：预训练用的是 Cyberglove 未标定原始值，所以这里把输出线性映射到 0~90° 显示；
-换成你们自己标定过的数据（自采数据集）训练后，输出就是真实角度。
-
-上位机接口约定（不能改的英文名）：NAME / TYPE / predict(ctx)
+预训练权重是 Cyberglove 未标定值，输出先线性映射到 0~90° 显示；
+换成自己标定的数据训练后就是真实角度。接口还是 NAME / TYPE / predict。
 """
 import importlib.util
 import math
@@ -59,13 +54,13 @@ def _加载模型():
         _窗口点数 = int(_模型.cfg.get("seq_len", 200))
         _需要块数 = max(1, int(math.ceil(_窗口点数 / 100.0)))
         return True
-    except Exception as exc:                       # noqa: BLE001
+    except Exception as exc:
         _错误 = f"加载失败: {exc}"
         return False
 
 
 def reset():
-    """换人/重新采集时清空缓存。"""
+    """换人或者重新采集时清空缓存。"""
     _数据块.clear()
     global _上次角度
     _上次角度 = None
@@ -83,7 +78,7 @@ def _重采样(序列, 目标长度):
 
 
 def predict(ctx):
-    """返回 21 路关节角（度）。数据不够时返回长度为 1 的占位数组。"""
+    """返回 21 路关节角（度），数据不够时返回长度 1 的占位数组。"""
     f = ctx.get("features", {}) if isinstance(ctx, dict) else {}
     samples = np.asarray(f.get("samples", []), dtype=np.float64)
     if samples.ndim != 2 or samples.shape[0] < 4:
@@ -114,7 +109,7 @@ def predict(ctx):
     z = np.asarray(out["angles"][0], dtype=np.float64)
     校准 = _模型.cfg.get("calibration")
     if 校准:
-        # 训练时在验证集上拟合的逐通道仿射校准（修正幅度偏小/通道偏置）
+        # 训练时在验证集上拟合的逐通道仿射校准，修正幅度偏小和通道偏置
         z = z * np.asarray(校准["scale"], dtype=np.float64) \
             + np.asarray(校准["bias"], dtype=np.float64)
     z = np.clip(z, -截断倍数, 截断倍数)

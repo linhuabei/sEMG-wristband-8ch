@@ -1,13 +1,5 @@
 # -*- coding: utf-8 -*-
-"""把黑箱拆开看之一：通道重要性（遮挡实验 occlusion test）。
-
-做法：把某一路电极的输入整段置零（标准化后 0 = 该通道的均值，等价于"这一路没信号"），
-其余通道不动，再看测试集指标掉多少。掉得越多，说明这一路越重要。
-
-这是可解释性里最直白的一种"扰动实验"，不需要任何梯度。
-
-用法：python channel_importance.py --ckpt ../outputs/ex1_persubject_app6/subjects/S1.pt
-"""
+"""遮挡实验：把某一路电极整段置零，看测试指标掉多少。"""
 import argparse
 from pathlib import Path
 
@@ -22,7 +14,7 @@ from utils import classification_metrics, pick_device, regression_metrics
 
 
 def make_x(sig, pos, W):
-    """把索引展开成 (N, C, W) 张量。"""
+    # 铺成 (N, C, W)，saliency 和 输入敏感度地图 都拿这个函数取数据
     out = np.empty((len(pos), sig.emg.shape[1], W), dtype=np.float32)
     for i, (_, st) in enumerate(pos):
         out[i] = sig.emg[st:st + W].T

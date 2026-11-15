@@ -1,18 +1,11 @@
 # -*- coding: utf-8 -*-
-"""读取 NinaPro 公开数据集（DB2）。
+"""读 NinaPro DB2，顺手做一份 npz 缓存。
 
-数据来源就在本仓库里：算法/公开数据集/Ninapro/DB2/
-  * DB2_sN.zip              —— 每位受试者一个压缩包（内部是 SN_E1/E2/E3_A1.mat）
-  * S1_E1_A1.mat 等         —— 已经解压出来的（优先用 zip，不用解压也能读）
+数据在 算法/公开数据集/Ninapro/DB2/，每人一个 DB2_sN.zip，里面是 S1_E1_A1.mat 之类。
+zip 能直接流式读，不用先解压。
 
-每个 .mat 里用到的变量：
-  emg         (T, 12)  12 路 sEMG，2 kHz
-  glove       (T, 22)  Cyberglove 22 路关节角（原始未标定值）
-  stimulus    (T, 1)   动作标签（按提示影片）
-  restimulus  (T, 1)   官方重标注后的动作标签（时间对齐更好，默认用它）
-  repetition / rerepetition (T, 1)  第几次重复（用作训练/测试划分，避免重叠窗口泄漏）
-
-本模块只做“读 + 缓存”，滤波和滑窗分别在 preprocess.py / dataset.py 里。
+用到的变量：emg (T,12)、glove (T,22)、stimulus/restimulus (T,1)、
+repetition/rerepetition (T,1)。滤波和滑窗不在这，在 preprocess.py 和 dataset.py。
 """
 import os
 import time
@@ -27,7 +20,7 @@ VARS = ["emg", "glove", "stimulus", "restimulus", "repetition", "rerepetition"]
 
 
 def _open_member(subject, exercise):
-    """打开某位受试者某个练习的 .mat（优先从 zip 里直接流式读，不解压到磁盘）。"""
+    """优先从 zip 里拿，没有再看解压好的文件。"""
     zip_path = DB2_DIR / f"DB2_s{subject}.zip"
     if zip_path.exists():
         zf = zipfile.ZipFile(zip_path)
@@ -44,7 +37,7 @@ def _open_member(subject, exercise):
 
 
 def read_subject_mat(subject, exercise):
-    """读取原始 .mat（只取需要的那几个变量，省内存）。"""
+    """只把 VARS 里那几个变量捞出来，别整份 loadmat 进来。"""
     fh, desc, zf = _open_member(subject, exercise)
     try:
         md = sio.loadmat(fh, variable_names=VARS)
@@ -62,10 +55,7 @@ def read_subject_mat(subject, exercise):
 
 
 def build_cache(subject, exercise, data_cfg, force=False, verbose=True):
-    """把想要的通道抽出来存成小 npz，后面训练直接读缓存。
-
-    emg 只存 1-8 路（约 58 MB/人），glove 存全部 22 路（供角度回归用）。
-    """
+    """抽想要的通道存成小 npz。emg 只留 1-8 路（约 58 MB/人），glove 全留，回归要用。"""
     path = data_cfg.cache_path(subject)
     if path.exists() and not force:
         return path
@@ -97,7 +87,7 @@ def build_cache(subject, exercise, data_cfg, force=False, verbose=True):
 
 
 def load_subject(subject, exercise, data_cfg):
-    """读缓存（没有就先建）。"""
+    """读缓存，没有就先建。"""
     path = data_cfg.cache_path(subject)
     if not path.exists():
         build_cache(subject, exercise, data_cfg, verbose=False)
@@ -106,13 +96,13 @@ def load_subject(subject, exercise, data_cfg):
 
 
 def ensure_cache(data_cfg, verbose=True, force=False):
-    """把配置里所有受试者的缓存准备好，返回成功的受试者列表。"""
+    """把所有受试者过一遍，返回成功的那批。"""
     ok, bad = [], []
     for s in data_cfg.subject_list:
         try:
             build_cache(s, data_cfg.exercise, data_cfg, force=force, verbose=verbose)
             ok.append(s)
-        except Exception as exc:                      # noqa: BLE001
+        except Exception as exc:
             bad.append((s, str(exc)))
             if verbose:
                 print(f"  [cache] S{s} 读取失败：{exc}")
