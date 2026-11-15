@@ -1,4 +1,15 @@
+<<<<<<< HEAD
 """设备通信（只走 BLE）：扫描、连接，再把解析好的 EMG 帧转给信号处理。"""
+=======
+"""
+设备通信管理模块 - BLE版本
+
+数据来源：连接 ESP32 后固件自动开始 ADS1298 流式采集，
+二进制帧在 ESP32Controller 中解析后经 emg_data_received 送达。
+
+（注：早期版本内置过"测试模式"模拟波形，现已删除——数据必须来自真实硬件。）
+"""
+>>>>>>> 6809a3ec6d59a250691456d98fb7ad698656ee4f
 import asyncio
 import re
 import threading
@@ -48,7 +59,11 @@ class DeviceManager(QObject):
         # 最新一帧，归一化后的 float32
         self._latest_emg_data = None
 
+<<<<<<< HEAD
         # IMU 20Hz 轮询，够画姿态了；读不到会自己停
+=======
+        # IMU 轮询（20 Hz，够姿态了）
+>>>>>>> 6809a3ec6d59a250691456d98fb7ad698656ee4f
         self._imu_polling = False
         self._imu_poll_pending = False
         self._imu_timer = QTimer(self)

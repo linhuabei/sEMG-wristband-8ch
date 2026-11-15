@@ -1,4 +1,17 @@
+<<<<<<< HEAD
 """加载用户自己写的 .py 算法，文件里要有 NAME、TYPE 和 predict(ctx)。"""
+=======
+"""
+加载 .py 算法插件。
+约定
+  NAME  = "算法名"           必填
+  TYPE  = "gesture" 或 "angles"   必填
+  predict(ctx)              必填，ctx 里带 features 字典
+
+  TYPE="gesture"  -> predict 返回 ("手势名", 置信度0~1)
+  TYPE="angles"   -> predict 返回 数组/列表，元素是各关节角度
+"""
+>>>>>>> 6809a3ec6d59a250691456d98fb7ad698656ee4f
 import importlib.util
 import os
 import uuid

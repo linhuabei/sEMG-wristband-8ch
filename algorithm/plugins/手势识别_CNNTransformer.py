@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+<<<<<<< HEAD
 """CNN-Transformer 手势识别，纯 numpy 插件。
 
 用法：上位机「手势交互」页 ->「导入算法 .py」-> 选本文件。
@@ -8,6 +9,9 @@
 上位机只认 NAME / TYPE / predict，predict 每 50 ms 调一次，
 返回 (手势名, 置信度)。
 """
+=======
+"""上位机算法插件：CNN-Transformer 手势识别"""
+>>>>>>> 6809a3ec6d59a250691456d98fb7ad698656ee4f
 import importlib.util
 import math
 from collections import deque

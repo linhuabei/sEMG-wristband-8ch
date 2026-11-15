@@ -1,5 +1,8 @@
 # -*- coding: utf-8 -*-
+<<<<<<< HEAD
 """英文文件名的兼容入口，实现放在 连续关节角_CNNTransformer.py。"""
+=======
+>>>>>>> 6809a3ec6d59a250691456d98fb7ad698656ee4f
 import importlib.util as _ilu
 from pathlib import Path as _Path
 
