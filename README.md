@@ -29,6 +29,8 @@ sEMG-wristband-8ch/
 | 姿态传感器 | LSM6DSR | 6 轴 IMU（3 轴加速度 + 3 轴陀螺仪），IIC 接口 |
 | 充电管理 | BQ24075RGTR | 锂电池充电与路径管理 |
 | 稳压 | TPS7A2033PDBVR | 3.3 V LDO，为系统提供稳定电源 |
+<img width="1595" height="704" alt="image" src="https://github.com/user-attachments/assets/3beb09b5-df74-4b0e-a25c-3af8b2877f85" />
+
 
 > ADS1298 每通道功耗约 0.75 mW，输入参考噪声低至 4 μVPP（G = 6），适合微弱生物电信号采集。本项目典型采样率 1000 / 2000 Hz，满足 sEMG 信号的频带需求。
 
