@@ -32,6 +32,9 @@
 
 ## 接口定义 (Pinout)
 
+<img width="1595" height="704" alt="image" src="https://github.com/user-attachments/assets/3beb09b5-df74-4b0e-a25c-3af8b2877f85" />
+<img width="502" height="732" alt="image" src="https://github.com/user-attachments/assets/1e40e1a5-c397-461b-b9a2-8297b7a6e3d7" />
+
 ### 1. ESP32 与 ADS1298 接口 (SPI & 控制)
 | ESP32-S3 引脚 | ADS1298 引脚 | 功能说明 |
 | :--- | :--- | :--- |
