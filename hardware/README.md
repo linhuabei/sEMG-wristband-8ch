@@ -1,7 +1,9 @@
 # 8通道 sEMG 手环硬件设计 (V3.0)
 
-## 项目简介
+## 介绍
 本项目是一款基于 **ESP32-S3** 和 **ADS1298** 的高精度表面肌电（sEMG）采集手环。设备集成了8通道24位生物电信号采集、6轴姿态解算（IMU）、锂电池充放电管理以及无线数据传输（WiFi/Bluetooth）功能。适用于人机交互、手势识别、康复医疗监测等场景。
+
+<img width="502" height="732" alt="image" src="https://github.com/user-attachments/assets/1e40e1a5-c397-461b-b9a2-8297b7a6e3d7" />
 
  **主控芯片**：ESP32-S3-ZERO
  **模拟前端**：ADS1298IPAGR (8通道 24-bit ADC)
@@ -33,7 +35,6 @@
 ## 接口定义 (Pinout)
 
 <img width="1595" height="704" alt="image" src="https://github.com/user-attachments/assets/3beb09b5-df74-4b0e-a25c-3af8b2877f85" />
-<img width="502" height="732" alt="image" src="https://github.com/user-attachments/assets/1e40e1a5-c397-461b-b9a2-8297b7a6e3d7" />
 
 ### 1. ESP32 与 ADS1298 接口 (SPI & 控制)
 | ESP32-S3 引脚 | ADS1298 引脚 | 功能说明 |
